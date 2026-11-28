@@ -10,6 +10,8 @@ const SMOOTH = 0.2;
 const POLL_MS = 5000;
 const LIVE_LIMIT_MS = 5 * 60 * 1000;
 const CHOOSE_TIMEOUT_MS = 60000;
+// The stylist gives up on Gemini after 20 s and answers with the numbers; the page gives up on it a little later.
+const STYLIST_TIMEOUT_MS = 25000;
 const MOODS = [
   [85, "ARRASOU ♥"],
   [65, "TÁ ÓTIMO"],
@@ -72,11 +74,14 @@ async function askStylist(payload) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(STYLIST_TIMEOUT_MS),
     });
     const body = await r.json();
-    return r.ok ? { ok: true, text: body.advice } : { ok: false, text: `o estilista falhou (${r.status})` };
+    // `fallback` marks a plain reading of the numbers: what the stylist sends when Gemini answered late or not at all.
+    return r.ok ? { ok: true, text: body.advice, fallback: body.fallback === true }
+      : { ok: false, text: `o estilista falhou (${r.status})` };
   } catch (e) {
-    return { ok: false, text: "o estilista está fora do ar" };
+    return { ok: false, text: e.name === "TimeoutError" ? "o estilista demorou demais" : "o estilista está fora do ar" };
   }
 }
 
@@ -203,7 +208,9 @@ async function styleMe() {
   advice.hidden = false;
   advice.textContent = "pensando…";
   $("styleme").disabled = true;
-  advice.textContent = (await askStylist({ verdict: lastVerdict })).text;
+  const answer = await askStylist({ verdict: lastVerdict });
+  advice.dataset.tone = answer.ok && answer.fallback ? "fallback" : "";
+  advice.textContent = answer.text;
   $("styleme").disabled = false;
 }
 
@@ -288,7 +295,7 @@ const STEPS = {
     FACTS: (m, a) => (a.choice === m.choice && m.advice.status === "facts"
       ? { ...m, facts: a.facts, advice: { status: "loading", text: "" } } : m),
     ADVICE: (m, a) => (a.choice === m.choice && (m.advice.status === "facts" || m.advice.status === "loading")
-      ? { ...m, advice: { status: a.ok ? "done" : "error", text: a.text } } : m),
+      ? { ...m, advice: { status: a.ok ? (a.fallback ? "fallback" : "done") : "error", text: a.text } } : m),
   },
   failed: {
     DECIDE: (m) => STEPS.editing.DECIDE(m),

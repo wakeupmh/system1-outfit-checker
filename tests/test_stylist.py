@@ -1,8 +1,11 @@
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+import stylist.app as stylist_app
 from stylist.app import CANNED_ADVICE, CANNED_CHOICE_ADVICE, CannedLlm, Stylist, build_app, stylist_from_env
 
 VERDICT = {"score": 72, "level": 2.44, "probs": [0.01, 0.08, 0.4, 0.38, 0.13],
@@ -89,8 +92,11 @@ def test_the_agent_sees_only_the_choice_facts_as_text():
     parts = [p for c in llm.seen for p in c.parts]
     assert parts and all(p.text and not p.inline_data for p in parts)
     text = " ".join(p.text for p in parts)
-    for fact in ("jantar romântico", "look 2 de 2", "0.88", "18/100", "73/100", "athleisure", "pastel", "95%", "12%"):
+    for fact in ("jantar romântico", "look 2 de 2", "0.88", "18/100", "73/100", "95%", "12%"):
         assert fact in text
+    # The labels go in in Portuguese: given "smart_casual", the model quoted it back on screen.
+    assert "Traje: esportivo. Paleta: neutra." in text and "Traje: casual. Paleta: pastel." in text
+    assert "athleisure" not in text and "smart_casual" not in text
     assert "base64" not in text and "2512" not in text
 
 
@@ -117,3 +123,126 @@ def test_a_choice_without_facts_is_explained_from_the_fits_and_the_margin_alone(
 )
 def test_style_rejects_malformed_choices(body):
     assert client().post("/style", json=body).status_code == 422
+
+
+# When Gemini is late, refuses or says nothing, the show goes on with a plain reading of the numbers.
+FALLBACK = "O estilista não respondeu a tempo, então vai a leitura dos números:"
+
+
+async def _never(self, llm_request, stream=False):
+    await asyncio.sleep(30)
+    yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="too late")]))  # pragma: no cover
+
+
+class SlowLlm(CannedLlm):
+    generate_content_async = _never
+
+
+class RefusingLlm(CannedLlm):
+    async def generate_content_async(self, llm_request, stream=False):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED: You exceeded your current quota")
+        yield  # pragma: no cover
+
+
+class SilentLlm(CannedLlm):
+    text: str = "   "
+
+
+def quick(model):
+    """A stylist that gives up on Gemini after 50 ms."""
+    return TestClient(build_app(Stylist(model, timeout_s=0.05), [ORIGIN]))
+
+
+def env_stylist(monkeypatch, fallback_models=None):
+    """What stylist_from_env() would build, without building a client for a real model."""
+    seen = []
+    monkeypatch.setattr(stylist_app, "Stylist",
+                        lambda model, timeout_s, fallback_models: seen.append((model, timeout_s, fallback_models)))
+    for name in ("STYLIST_MOCK", "STYLIST_MODEL", "STYLIST_FALLBACK_MODELS"):
+        monkeypatch.delenv(name, raising=False)
+    if fallback_models is not None:
+        monkeypatch.setenv("STYLIST_FALLBACK_MODELS", fallback_models)
+    stylist_from_env()
+    return seen
+
+
+def test_the_default_model_is_the_one_that_answers_on_a_free_tier_key(monkeypatch):
+    # gemini-flash-latest never answered there, and the Google client retries a refusal for minutes.
+    assert env_stylist(monkeypatch) == [("gemini-3.5-flash-lite", 20, ("gemini-3.1-flash-lite",))]
+
+
+def test_the_fallback_model_is_a_different_model_and_can_be_set_or_removed(monkeypatch):
+    # gemini-flash-lite-latest is the default model under another name, so it would be no fallback.
+    assert stylist_app.DEFAULT_FALLBACK_MODELS[0] != stylist_app.DEFAULT_MODEL
+    assert env_stylist(monkeypatch, " a , ,b ")[0][2] == ("a", "b")
+    assert env_stylist(monkeypatch, "")[0][2] == ()
+
+
+def second_opinion():
+    return CannedLlm(model="second", text="segunda opinião")
+
+
+def chain(first, fallback_models=None):
+    """A stylist whose first model is `first`, which never answers in time, and a 0.2 s limit in all."""
+    return TestClient(build_app(Stylist(first, timeout_s=0.2, fallback_models=fallback_models or (second_opinion(),)),
+                                [ORIGIN]))
+
+
+@pytest.mark.parametrize("body", [{"choice": CHOICE}, {"verdict": VERDICT}])
+def test_a_busy_model_hands_over_to_the_next_one(body):
+    r = chain(SlowLlm(model="slow")).post("/style", json=body)
+    assert r.json() == {"advice": "segunda opinião"}, "a model answered, so there is no fallback key"
+    assert r.elapsed.total_seconds() < 1.5
+
+
+def test_a_refusing_model_hands_over_too():
+    assert chain(RefusingLlm(model="refusing")).post("/style", json={"choice": CHOICE}).json() == {"advice": "segunda opinião"}
+
+
+def test_each_model_gets_its_share_of_the_time_so_a_silent_one_cannot_eat_the_rest():
+    r = chain(SlowLlm(model="slow"), (SlowLlm(model="also slow"),)).post("/style", json={"choice": CHOICE})
+    assert r.json()["fallback"] is True
+    assert r.elapsed.total_seconds() < 1.5
+
+
+def test_a_model_that_answers_gives_no_fallback_key():
+    assert client().post("/style", json={"choice": CHOICE}).json() == {"advice": CANNED_ADVICE}
+
+
+@pytest.mark.parametrize("model", [SlowLlm(model="slow"), RefusingLlm(model="refusing"), SilentLlm(model="silent")])
+def test_a_late_refusing_or_silent_model_gives_the_numbers_at_once(model):
+    r = quick(model).post("/style", json={"choice": with_facts()})
+    assert r.status_code == 200
+    assert r.json() == {"fallback": True, "advice": FALLBACK + (
+        " para jantar romântico, o look B leva a melhor, com adequação 73 de 100 (casual, paleta pastel). O outro ficou em 18.")}
+    assert r.elapsed.total_seconds() < 2
+
+
+def test_the_fallback_reads_a_verdict_too():
+    r = quick(RefusingLlm(model="refusing")).post("/style", json={"verdict": VERDICT})
+    assert r.json() == {"fallback": True, "advice": FALLBACK + " o look marcou 72 de 100 para sair hoje (esporte fino, paleta neutra)."}
+
+
+def test_the_fallback_omits_what_was_never_measured():
+    r = quick(SilentLlm(model="silent")).post("/style", json={"choice": CHOICE})
+    assert r.json()["advice"] == FALLBACK + " para jantar romântico, o look B leva a melhor, com adequação 73 de 100. O outro ficou em 18."
+
+
+def three_looks(confident):
+    return {"occasion": "corrida no parque", "pick": 1, "confident": confident, "margin": 0.03,
+            "looks": [{"fit": 46, "level": 1.54}, {"fit": 47, "level": 1.57, "facts": {"person": 0.9, "formality": "athleisure", "palette": "bold", "shoes": 0.8}},
+                      {"fit": 3, "level": 0.83}]}
+
+
+def test_the_fallback_says_when_the_pick_only_just_won():
+    r = quick(SilentLlm(model="silent")).post("/style", json={"choice": three_looks(confident=False)})
+    assert r.json()["advice"] == FALLBACK + (
+        " para corrida no parque, o look B levou a melhor por pouco, 47 contra 46 (esportivo, paleta vibrante)."
+        " É quase um empate: qualquer um dos dois serve.")
+
+
+def test_the_fallback_names_both_looser_looks():
+    r = quick(SilentLlm(model="silent")).post("/style", json={"choice": three_looks(confident=True)})
+    assert r.json()["advice"] == FALLBACK + (
+        " para corrida no parque, o look B leva a melhor, com adequação 47 de 100 (esportivo, paleta vibrante)."
+        " Os outros ficaram em 46 e 3.")

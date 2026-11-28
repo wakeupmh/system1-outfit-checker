@@ -155,6 +155,8 @@ body[data-mode="meter"] #mode-meter { display: grid; }
   animation: pop .35s cubic-bezier(.2, 1.4, .4, 1) both;
 }
 .bubble[data-tone="facts"], .bubble[data-tone="loading"] { color: var(--muted); font-style: italic; }
+/* A fallback: the numbers read plainly, because Gemini answered late or not at all. */
+.bubble[data-tone="fallback"] { color: var(--muted); font-style: italic; }
 .bubble[data-tone="error"] { background: var(--orange); }
 
 /* ---------- the stage: the live camera is the hero in both modes ---------- */

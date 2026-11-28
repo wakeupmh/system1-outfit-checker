@@ -35,7 +35,8 @@ where each cloud's credentials go.
    gcloud auth application-default set-quota-project YOUR_PROJECT
    ```
 
-4. **A Gemini API key** from [AI Studio](https://aistudio.google.com/apikey).
+4. **A Gemini API key** from [AI Studio](https://aistudio.google.com/apikey). Create it in a project with no
+   billing account, to stay on the free tier (`docs/unknowns.md`, G10). It does not have to be `gcp_project`.
 5. **Firebase CLI**, logged in: `npm install -g firebase-tools && firebase login`.
 6. **Docker** with `buildx`. The decider image is built for `linux/amd64`, so on Apple Silicon the build
    runs under emulation and is slow.
@@ -109,7 +110,7 @@ until the copy scales in or you run `make sleep`.
 | `ml.g6.xlarge` while a copy runs | $1.1267 per hour in `us-east-1` and `us-west-2` (AWS price list, see `docs/unknowns.md` C5) |
 | GPU at zero copies | nothing |
 | Lambda, Cloud Run, Firebase Hosting | nothing at idle, free tiers at demo traffic |
-| Gemini | free tier; inputs may be used by Google, so the stylist only sees text |
+| Gemini | free tier with a key from a project that has no billing account: 15 requests a minute per model, and inputs may be used by Google, so the stylist only sees text. A key from the project the billing account is linked to is on prepaid credits (`docs/unknowns.md`, G7, G10) |
 
 What still bills at idle, at list prices not checked in this session:
 

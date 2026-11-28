@@ -89,10 +89,25 @@ Cloud Run service, port from `$PORT` (default 8080).
 
 - `POST /style` with body `{"verdict": <Verdict>}` returns `{"advice": "<2 to 4 short sentences>"}`.
 - The agent sees the verdict's score, level, and facts only. Never an image.
+- For a Choice, the dress code and palette go in in Portuguese (`esporte fino`, `neutra`), the way the page
+  shows them. Given the identifiers, the model quoted `smart_casual` back on screen.
 - `GET /healthz` returns 200.
+- The stylist answers within `STYLIST_TIMEOUT_S` (default 20), split evenly across its models. When a model is
+  late, refuses, fails or says nothing, the stylist asks the next one, `STYLIST_FALLBACK_MODELS` (default
+  `gemini-3.1-flash-lite`). When the last of them does too, `/style` still answers 200 with
+  `{"advice": "<a plain reading of the numbers>", "fallback": true}`. The show goes on and the numbers are
+  true either way; the page shows a fallback in muted italics. Each hand-over goes to the log.
 
-Env: `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_ENTERPRISE=0`, `STYLIST_MODEL` (default `gemini-flash-latest`),
-`ALLOWED_ORIGINS` (comma list), `STYLIST_MOCK=1` for a canned answer.
+Env: `GOOGLE_API_KEY`, `GOOGLE_GENAI_USE_ENTERPRISE=0`, `STYLIST_MODEL` (default `gemini-3.5-flash-lite`),
+`STYLIST_FALLBACK_MODELS` (comma list, default `gemini-3.1-flash-lite`; empty for none),
+`STYLIST_TIMEOUT_S` (default 20), `ALLOWED_ORIGINS` (comma list), `STYLIST_MOCK=1` for a canned answer.
+
+Why those models (`docs/unknowns.md`, G7, G8): on a free-tier key the full flash models answered "high demand"
+or did not answer at all on every try, and `gemini-3.5-flash-lite` answered in about 0.9 s.
+`gemini-flash-lite-latest` is that same model under another name, and `gemini-3.1-flash-lite` is the only other
+lite model that answered there, so it is the fallback. The free tier allows 15 requests a minute per model, so
+the fallback has its own 15. The Google client retries a refusal for minutes, which is why each model gets a
+time limit.
 
 ## Web (`web/`)
 
@@ -188,7 +203,8 @@ The four fact questions of a Verdict, answered for each photo in one request, wi
 - Stylist: `POST /style` also accepts `{"choice": <Choice>}` and returns `{"advice": ...}`: 2 to 4 short
   sentences in Brazilian Portuguese saying why the pick suits the occasion. Each look's `facts` are optional:
   with them the agent explains from the fits and the facts, without them from the fits and the margin alone,
-  and never from an image. `{"verdict": ...}` keeps working.
+  and never from an image. `{"verdict": ...}` keeps working. A late or refused call returns the fallback
+  reply described under Stylist.
 - `DECIDER_MOCK=1` returns a deterministic Choice and Facts built from a hash of each image, and of the
   occasion for the fit.
 
@@ -200,4 +216,5 @@ from preset chips or free text, and "Decidir" posts to `/choose`. The result rev
 bar, marks the pick, and shows the margin. When `confident` is false the page says it is a tie and offers
 the stylist as tie-breaker. "Por quê?" and "Pedir desempate ao estilista" first post the same photos to
 `/facts`, show each look's dress code and palette under its card, then post the Choice with those facts to
-the stylist. The UI text is Brazilian Portuguese.
+the stylist. The page gives the stylist 25 s and then says it is out of reach, so it never waits forever.
+The UI text is Brazilian Portuguese.

@@ -213,6 +213,19 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   }
   log("new occasion -> back to the live video, decided again:", againMargin, "| pick", again.pick);
 
+  // When Gemini answers late or not at all, the stylist sends a plain reading of the numbers, flagged. The page
+  // shows it in its own tone so nobody takes it for the stylist's words.
+  const fallbackText = "O estilista não respondeu a tempo, então vai a leitura dos números: o look A leva a melhor.";
+  await page.route("**/style", (route) => route.fulfill({
+    status: 200, contentType: "application/json", json: { advice: fallbackText, fallback: true },
+  }));
+  await page.click("#explain");
+  await page.waitForSelector('#look-advice[data-tone="fallback"]', { timeout: 15000 });
+  const shown = await page.$eval("#look-advice", (el) => ({ text: el.textContent, fontStyle: getComputedStyle(el).fontStyle }));
+  if (shown.text !== fallbackText || shown.fontStyle !== "italic") throw new Error(`fallback shown as ${JSON.stringify(shown)}`);
+  log("a fallback reply is shown in italics:", shown.text);
+  await page.unroute("**/style");
+
   if (errors.length) throw new Error(`console errors:\n${errors.join("\n")}`);
   log("no unexpected console errors");
   await browser.close();
