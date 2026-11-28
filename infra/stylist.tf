@@ -1,3 +1,10 @@
+# The provider reads every service, and every IAM binding, through the Cloud Resource Manager API, and
+# a new project does not have it on. So it goes on first, and the other services wait for it.
+resource "google_project_service" "cloudresourcemanager" {
+  service            = "cloudresourcemanager.googleapis.com"
+  disable_on_destroy = false
+}
+
 resource "google_project_service" "this" {
   for_each = toset([
     "artifactregistry.googleapis.com",
@@ -9,6 +16,8 @@ resource "google_project_service" "this" {
   ])
   service            = each.key
   disable_on_destroy = false
+
+  depends_on = [google_project_service.cloudresourcemanager]
 }
 
 resource "google_artifact_registry_repository" "stylist" {
