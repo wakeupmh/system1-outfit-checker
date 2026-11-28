@@ -36,10 +36,13 @@ init:
 	else rm -f infra/backend_override.tf; fi
 	$(TF) init -input=false -reconfigure
 
+# What has to exist before an image is pushed: the two registries, and the account Cloud Build builds as.
 repos:
 	$(TF) apply -input=false -auto-approve \
 		-target=aws_ecr_repository.decider \
-		-target=google_artifact_registry_repository.stylist
+		-target=google_artifact_registry_repository.stylist \
+		-target=google_service_account.cloudbuild \
+		-target=google_project_iam_member.cloudbuild
 
 images: decider-image stylist-image
 	decider_tag=$$($(call dirhash,decider)); \
@@ -65,10 +68,11 @@ stylist-image:
 	tag=$$($(call dirhash,stylist)); \
 	image=$$($(TF) output -raw stylist_repo_url)/stylist:$$tag; \
 	project=$$($(call tfval,var.gcp_project)); \
+	builder=$$($(TF) output -raw cloudbuild_service_account); \
 	if gcloud artifacts docker images describe "$$image" --project "$$project" >/dev/null 2>&1; then \
 		echo "$$image is already in Artifact Registry"; \
 	else \
-		gcloud builds submit stylist --tag "$$image" --project "$$project" --quiet; \
+		gcloud builds submit stylist --tag "$$image" --project "$$project" --service-account "projects/$$project/serviceAccounts/$$builder" --quiet; \
 	fi
 
 apply:
