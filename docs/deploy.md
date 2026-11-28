@@ -35,6 +35,11 @@ where each cloud's credentials go.
    gcloud auth application-default set-quota-project YOUR_PROJECT
    ```
 
+   `make up` turns on the Google APIs itself, the Cloud Resource Manager API first (`docs/unknowns.md`,
+   G13). Without application-default credentials it also runs on the `gcloud auth login` account:
+   `GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)` and `GOOGLE_CLOUD_QUOTA_PROJECT` set to
+   the project, for that one command, since the token lasts an hour.
+
 4. **A Gemini API key** from [AI Studio](https://aistudio.google.com/apikey). Create it in a project with no
    billing account, to stay on the free tier (`docs/unknowns.md`, G10). It does not have to be `gcp_project`.
 5. **Firebase CLI**, logged in: `npm install -g firebase-tools && firebase login`.
@@ -102,9 +107,16 @@ per extra half hour in us-east-1. This is not measured yet; see the checklist.
 **Before a talk:** run `make warm` 20 minutes ahead and `make status` until it says `live`. Then open the
 page so frames keep the copy busy, or run `make warm` again close to the start. Run `make sleep` after.
 
-`make warm` also calls the stylist's `/healthz`, so Cloud Run starts it before the talk. The page calls it again
+`make warm` also calls the stylist's `/health`, so Cloud Run starts it before the talk. The page calls it again
 each time DECIDIR is pressed, so a stylist that scaled to zero since then starts while the decider works, and its
-cold start does not eat into the 25 s the page waits for "Por quê?".
+cold start does not eat into the 25 s the page waits for "Por quê?". The path is `/health` and not `/healthz`:
+on Cloud Run, Google's front end answers `/healthz` itself and the container never sees it (`docs/unknowns.md`,
+G15).
+
+The stylist scales to zero too. Cloud Run stopped it after about 10 idle minutes, and the first `/style` after
+that took 10.6 s end to end, 7 s of them before the container answered at all; warm, a reply takes 1.1 s
+(`docs/unknowns.md`, G16). That fits inside the 25 s the page waits, but the wake-up call at DECIDIR is what
+keeps "Por quê?" short.
 
 The page stops sending frames on Stop, when its tab is hidden, and after 5 minutes live, so a forgotten tab
 does not keep the copy busy. Scale-in then takes it back to zero.
@@ -156,8 +168,8 @@ These items from `docs/unknowns.md` need a real account. Record the results ther
 - [ ] **C3 scale from zero.** Time from `make warm` at zero copies to `live`. Also check that a `/score`
       call while cold leaves `make status` at `cold`.
 - [ ] **Scale in.** How long an idle copy lives before `make status` says `cold`.
-- [ ] **C8 function URL.** A browser call from the hosting URL succeeds, so both Lambda permissions are in
-      place.
+- [x] **C8 function URL.** Verified on 2026-11-28 from the hosted page in Chromium: `GET /status` 200 and
+      `POST /choose` 503 `cold`, with the GPU off. Lambda adds both public statements itself (C8).
 
 ## When every Google request hangs
 
