@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import os
 from typing import AsyncGenerator
 
@@ -46,6 +48,15 @@ CANNED_CHOICE_ADVICE = (
 )
 
 MAX_OCCASION = 120
+
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+TIMEOUT_S = 20
+"""How long `/style` waits for Gemini before it answers with the fallback. The Google client retries a refusal
+for minutes, and on a free-tier key the full flash models never answered (`docs/unknowns.md`, G7, G8)."""
+LETTERS = "ABC"
+FORMALITY_PT = {"athleisure": "esportivo", "casual": "casual", "smart_casual": "esporte fino", "formal": "formal", "party": "festa"}
+PALETTE_PT = {"neutral": "neutra", "monochrome": "monochromática", "earthy": "terrosa", "pastel": "pastel", "bold": "vibrante"}
+log = logging.getLogger("stylist")
 
 
 class Facts(BaseModel):
@@ -113,10 +124,34 @@ def describe_choice(choice: Choice) -> str:
         line = f"Look {i + 1}: adequação {look.fit}/100."
         if look.facts:
             f = look.facts
-            line += (f" Traje: {f.formality}. Paleta: {f.palette}. "
+            # The labels in Portuguese: given the identifiers, the model quoted "smart_casual" in its reply.
+            line += (f" Traje: {FORMALITY_PT.get(f.formality, f.formality)}. "
+                     f"Paleta: {PALETTE_PT.get(f.palette, f.palette)}. "
                      f"Pessoa visível: {f.person:.0%}. Sapatos visíveis: {f.shoes:.0%}.")
         lines.append(line)
     return "\n".join(lines)
+
+
+def _details(facts: Facts | None) -> str:
+    if not facts:
+        return ""
+    return f" ({FORMALITY_PT.get(facts.formality, facts.formality)}, paleta {PALETTE_PT.get(facts.palette, facts.palette)})"
+
+
+def fallback_advice(verdict: Verdict | None, choice: Choice | None) -> str:
+    """A plain reading of the numbers, for when Gemini is late, refuses, fails or says nothing. It says so
+    first, so nobody takes it for the stylist's words."""
+    lead = "O estilista não respondeu a tempo, então vai a leitura dos números:"
+    if choice is not None:
+        won, letter = choice.looks[choice.pick], LETTERS[choice.pick]
+        rest = [look.fit for i, look in enumerate(choice.looks) if i != choice.pick]
+        if choice.confident:
+            tail = f"Os outros ficaram em {' e '.join(str(f) for f in rest)}." if len(rest) > 1 else f"O outro ficou em {rest[0]}."
+            return (f"{lead} para {choice.occasion}, o look {letter} leva a melhor, com adequação {won.fit} de 100"
+                    f"{_details(won.facts)}. {tail}")
+        return (f"{lead} para {choice.occasion}, o look {letter} levou a melhor por pouco, {won.fit} contra "
+                f"{max(rest)}{_details(won.facts)}. É quase um empate: qualquer um dos dois serve.")
+    return f"{lead} o look marcou {verdict.score} de 100 para sair hoje{_details(verdict.facts)}."
 
 
 class CannedLlm(BaseLlm):
@@ -143,14 +178,24 @@ async def _ask(runner: InMemoryRunner, text: str) -> str:
 
 
 class Stylist:
-    def __init__(self, model, choice_model=None):
+    def __init__(self, model, choice_model=None, timeout_s: float = TIMEOUT_S):
         self.verdict_runner = _runner("stylist", model, INSTRUCTION)
         self.choice_runner = _runner("chooser", choice_model or model, CHOICE_INSTRUCTION)
+        self.timeout_s = timeout_s
 
-    async def advise(self, req: StyleRequest) -> str:
-        if req.choice is not None:
-            return await _ask(self.choice_runner, describe_choice(req.choice))
-        return await _ask(self.verdict_runner, describe(req.verdict))
+    async def advise(self, req: StyleRequest) -> tuple[str, bool]:
+        """The advice, and whether it is the fallback rather than the agent's words."""
+        try:
+            if req.choice is not None:
+                advice = await asyncio.wait_for(_ask(self.choice_runner, describe_choice(req.choice)), self.timeout_s)
+            else:
+                advice = await asyncio.wait_for(_ask(self.verdict_runner, describe(req.verdict)), self.timeout_s)
+            if not advice:
+                raise RuntimeError("the stylist model returned no text")
+            return advice, False
+        except Exception:
+            log.exception("stylist answers with the numbers: Gemini gave no advice in time")
+            return fallback_advice(req.verdict, req.choice), True
 
 
 def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
@@ -165,7 +210,8 @@ def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
 
     @app.post("/style")
     async def style(req: StyleRequest):
-        return {"advice": await stylist.advise(req)}
+        advice, fallback = await stylist.advise(req)
+        return {"advice": advice, "fallback": True} if fallback else {"advice": advice}
 
     return app
 
@@ -174,7 +220,8 @@ def stylist_from_env() -> Stylist:
     if os.environ.get("STYLIST_MOCK") == "1":
         return Stylist(CannedLlm(model="canned"), CannedLlm(model="canned", text=CANNED_CHOICE_ADVICE))
     os.environ.setdefault("GOOGLE_GENAI_USE_ENTERPRISE", "0")
-    return Stylist(os.environ.get("STYLIST_MODEL", "gemini-flash-latest"))
+    return Stylist(os.environ.get("STYLIST_MODEL") or DEFAULT_MODEL,
+                   timeout_s=float(os.environ.get("STYLIST_TIMEOUT_S") or TIMEOUT_S))
 
 
 app = build_app(
