@@ -38,9 +38,14 @@ where each cloud's credentials go.
 4. **A Gemini API key** from [AI Studio](https://aistudio.google.com/apikey). Create it in a project with no
    billing account, to stay on the free tier (`docs/unknowns.md`, G10). It does not have to be `gcp_project`.
 5. **Firebase CLI**, logged in: `npm install -g firebase-tools && firebase login`.
-6. **Docker** with `buildx`. The decider image is built for `linux/amd64`, so on Apple Silicon the build
-   runs under emulation and is slow.
-7. **Terraform 1.9 or later**, the AWS CLI, `gcloud` and `curl`.
+6. **Docker**, or Podman behind a `docker` wrapper. The decider image is built for `linux/amd64`, so on Apple
+   Silicon the build runs under emulation and is slow. Homebrew 7's core list has no `podman-docker`, so
+   write the wrapper yourself: a file named `docker` on the `PATH` with `#!/bin/sh` and `exec podman "$@"`.
+   With Podman 5.6 on an M4 it ran an `amd64` container, which reported `x86_64`, and took
+   `login --password-stdin`.
+7. **Terraform 1.9 or later**, the AWS CLI, `gcloud` and `curl`. With Homebrew on Apple Silicon:
+   `brew install hashicorp/tap/terraform` (the core list has no `terraform` either) and
+   `brew install --cask gcloud-cli`.
 
 ## Configure
 
