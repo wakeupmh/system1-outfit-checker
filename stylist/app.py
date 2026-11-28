@@ -50,6 +50,9 @@ CANNED_CHOICE_ADVICE = (
 MAX_OCCASION = 120
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_FALLBACK_MODELS = ("gemini-3.1-flash-lite",)
+"""Asked in turn when the model before gives no advice in time. `gemini-flash-lite-latest` is the default model
+under another name, and this is the only other lite model that answered on a free-tier key."""
 TIMEOUT_S = 20
 """How long `/style` waits for Gemini before it answers with the fallback. The Google client retries a refusal
 for minutes, and on a free-tier key the full flash models never answered (`docs/unknowns.md`, G7, G8)."""
@@ -177,25 +180,41 @@ async def _ask(runner: InMemoryRunner, text: str) -> str:
     return reply.strip()
 
 
+def _runners(base: str, models: tuple[str, ...], instruction: str) -> list[InMemoryRunner]:
+    return [_runner(f"{base}{i}", model, instruction) for i, model in enumerate(models, start=1)]
+
+
 class Stylist:
-    def __init__(self, model, choice_model=None, timeout_s: float = TIMEOUT_S):
-        self.verdict_runner = _runner("stylist", model, INSTRUCTION)
-        self.choice_runner = _runner("chooser", choice_model or model, CHOICE_INSTRUCTION)
+    def __init__(self, model, choice_model=None, timeout_s: float = TIMEOUT_S, fallback_models=()):
+        """`fallback_models` are asked in turn when a model gives no advice within its share of the time. The
+        default is none, so that a Stylist built in a test never builds a client for a real model it will not
+        ask; `stylist_from_env()` sets the real ones."""
+        self.verdict_models = (model, *fallback_models)
+        self.choice_models = (choice_model or model, *fallback_models)
+        self.verdict_runners = _runners("stylist", self.verdict_models, INSTRUCTION)
+        self.choice_runners = _runners("chooser", self.choice_models, CHOICE_INSTRUCTION)
         self.timeout_s = timeout_s
 
     async def advise(self, req: StyleRequest) -> tuple[str, bool]:
-        """The advice, and whether it is the fallback rather than the agent's words."""
-        try:
-            if req.choice is not None:
-                advice = await asyncio.wait_for(_ask(self.choice_runner, describe_choice(req.choice)), self.timeout_s)
-            else:
-                advice = await asyncio.wait_for(_ask(self.verdict_runner, describe(req.verdict)), self.timeout_s)
-            if not advice:
-                raise RuntimeError("the stylist model returned no text")
-            return advice, False
-        except Exception:
-            log.exception("stylist answers with the numbers: Gemini gave no advice in time")
-            return fallback_advice(req.verdict, req.choice), True
+        """A model's advice, and whether it is the fallback rather than a model's words."""
+        choice = req.choice is not None
+        models = self.choice_models if choice else self.verdict_models
+        runners = self.choice_runners if choice else self.verdict_runners
+        text = describe_choice(req.choice) if choice else describe(req.verdict)
+        share = self.timeout_s / len(models)
+        for i, model in enumerate(models):
+            try:
+                advice = await asyncio.wait_for(_ask(runners[i], text), share)
+                if advice:
+                    if i:
+                        log.warning("stylist: %s gave no advice in time, so %s answered", models[0], model)
+                    return advice, False
+                raise RuntimeError("the model returned no text")
+            except Exception as e:
+                # One busy or silent model must not eat the others' time, so each gets its share.
+                log.warning("stylist: %s gave no advice in %.0f s (%r); %s", model, share, e,
+                            "the next model is asked" if i + 1 < len(models) else "the numbers follow")
+        return fallback_advice(req.verdict, req.choice), True
 
 
 def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
@@ -216,12 +235,19 @@ def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
     return app
 
 
+def _fallback_models_from_env() -> tuple[str, ...]:
+    names = os.environ.get("STYLIST_FALLBACK_MODELS")
+    listed = DEFAULT_FALLBACK_MODELS if names is None else names.split(",")
+    return tuple(name.strip() for name in listed if name.strip())
+
+
 def stylist_from_env() -> Stylist:
     if os.environ.get("STYLIST_MOCK") == "1":
         return Stylist(CannedLlm(model="canned"), CannedLlm(model="canned", text=CANNED_CHOICE_ADVICE))
     os.environ.setdefault("GOOGLE_GENAI_USE_ENTERPRISE", "0")
     return Stylist(os.environ.get("STYLIST_MODEL") or DEFAULT_MODEL,
-                   timeout_s=float(os.environ.get("STYLIST_TIMEOUT_S") or TIMEOUT_S))
+                   timeout_s=float(os.environ.get("STYLIST_TIMEOUT_S") or TIMEOUT_S),
+                   fallback_models=_fallback_models_from_env())
 
 
 app = build_app(

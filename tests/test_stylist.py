@@ -153,14 +153,56 @@ def quick(model):
     return TestClient(build_app(Stylist(model, timeout_s=0.05), [ORIGIN]))
 
 
+def env_stylist(monkeypatch, fallback_models=None):
+    """What stylist_from_env() would build, without building a client for a real model."""
+    seen = []
+    monkeypatch.setattr(stylist_app, "Stylist",
+                        lambda model, timeout_s, fallback_models: seen.append((model, timeout_s, fallback_models)))
+    for name in ("STYLIST_MOCK", "STYLIST_MODEL", "STYLIST_FALLBACK_MODELS"):
+        monkeypatch.delenv(name, raising=False)
+    if fallback_models is not None:
+        monkeypatch.setenv("STYLIST_FALLBACK_MODELS", fallback_models)
+    stylist_from_env()
+    return seen
+
+
 def test_the_default_model_is_the_one_that_answers_on_a_free_tier_key(monkeypatch):
     # gemini-flash-latest never answered there, and the Google client retries a refusal for minutes.
-    seen = []
-    monkeypatch.setattr(stylist_app, "Stylist", lambda model, timeout_s: seen.append((model, timeout_s)))
-    monkeypatch.delenv("STYLIST_MOCK", raising=False)
-    monkeypatch.delenv("STYLIST_MODEL", raising=False)
-    stylist_from_env()
-    assert seen == [("gemini-3.5-flash-lite", 20)]
+    assert env_stylist(monkeypatch) == [("gemini-3.5-flash-lite", 20, ("gemini-3.1-flash-lite",))]
+
+
+def test_the_fallback_model_is_a_different_model_and_can_be_set_or_removed(monkeypatch):
+    # gemini-flash-lite-latest is the default model under another name, so it would be no fallback.
+    assert stylist_app.DEFAULT_FALLBACK_MODELS[0] != stylist_app.DEFAULT_MODEL
+    assert env_stylist(monkeypatch, " a , ,b ")[0][2] == ("a", "b")
+    assert env_stylist(monkeypatch, "")[0][2] == ()
+
+
+def second_opinion():
+    return CannedLlm(model="second", text="segunda opinião")
+
+
+def chain(first, fallback_models=None):
+    """A stylist whose first model is `first`, which never answers in time, and a 0.2 s limit in all."""
+    return TestClient(build_app(Stylist(first, timeout_s=0.2, fallback_models=fallback_models or (second_opinion(),)),
+                                [ORIGIN]))
+
+
+@pytest.mark.parametrize("body", [{"choice": CHOICE}, {"verdict": VERDICT}])
+def test_a_busy_model_hands_over_to_the_next_one(body):
+    r = chain(SlowLlm(model="slow")).post("/style", json=body)
+    assert r.json() == {"advice": "segunda opinião"}, "a model answered, so there is no fallback key"
+    assert r.elapsed.total_seconds() < 1.5
+
+
+def test_a_refusing_model_hands_over_too():
+    assert chain(RefusingLlm(model="refusing")).post("/style", json={"choice": CHOICE}).json() == {"advice": "segunda opinião"}
+
+
+def test_each_model_gets_its_share_of_the_time_so_a_silent_one_cannot_eat_the_rest():
+    r = chain(SlowLlm(model="slow"), (SlowLlm(model="also slow"),)).post("/style", json={"choice": CHOICE})
+    assert r.json()["fallback"] is True
+    assert r.elapsed.total_seconds() < 1.5
 
 
 def test_a_model_that_answers_gives_no_fallback_key():
