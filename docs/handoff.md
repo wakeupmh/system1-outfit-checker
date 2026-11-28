@@ -19,7 +19,7 @@ live, and a Gemini stylist explains the pick. Done means all three are true:
 |---|---|---|
 | Decider: Strands Decider E2B v2 (Gemma 4), `score` and `choose` | `decider/` | Done. Real model verified on Linux CPU |
 | Front door Lambda: `/score`, `/choose`, `/status`, `/warm`, `/sleep` | `frontdoor/` | Done, unit tested. Never run in AWS |
-| Stylist: ADK + Gemini, explains a Choice in pt-BR | `stylist/` | Run with a real key on 2026-11-28: `gemini-3.5-flash-lite` answers in about 1 s, and past 20 s the stylist answers with the numbers. Never run on Cloud Run |
+| Stylist: ADK + Gemini, explains a Choice in pt-BR | `stylist/` | Run with a real key on 2026-11-28: `gemini-3.5-flash-lite` answers in about 1 s; when a model gives nothing in 10 s the stylist asks `gemini-3.1-flash-lite`, and past 20 s it answers with the numbers. Never run on Cloud Run |
 | Page: Escolher o look and Termômetro, neobrutalist | `web/` | Done. Browser e2e passes |
 | Terraform for both clouds, Makefile | `infra/`, `Makefile` | Validated and planned offline. Never applied |
 | GitHub Actions: CI on PRs, deploy on merge | `.github/workflows/` | CI green. Deploy gated by `DEPLOY_ENABLED` |
