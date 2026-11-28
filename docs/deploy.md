@@ -97,6 +97,10 @@ per extra half hour in us-east-1. This is not measured yet; see the checklist.
 **Before a talk:** run `make warm` 20 minutes ahead and `make status` until it says `live`. Then open the
 page so frames keep the copy busy, or run `make warm` again close to the start. Run `make sleep` after.
 
+`make warm` also calls the stylist's `/healthz`, so Cloud Run starts it before the talk. The page calls it again
+each time DECIDIR is pressed, so a stylist that scaled to zero since then starts while the decider works, and its
+cold start does not eat into the 25 s the page waits for "Por quê?".
+
 The page stops sending frames on Stop, when its tab is hidden, and after 5 minutes live, so a forgotten tab
 does not keep the copy busy. Scale-in then takes it back to zero.
 
