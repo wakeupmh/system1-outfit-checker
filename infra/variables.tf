@@ -91,6 +91,12 @@ variable "stylist_model" {
   default     = "gemini-3.5-flash-lite"
 }
 
+variable "stylist_fallback_models" {
+  description = "Asked in turn when the model before gives no advice within its share of the stylist's time limit. gemini-flash-lite-latest is the same model as stylist_model, and gemini-3.1-flash-lite is the only other lite model that answered on a free-tier key."
+  type        = list(string)
+  default     = ["gemini-3.1-flash-lite"]
+}
+
 variable "hosting_site_id" {
   description = "Firebase Hosting site id, globally unique. Defaults to <name>-<random hex>, new after each make down."
   type        = string

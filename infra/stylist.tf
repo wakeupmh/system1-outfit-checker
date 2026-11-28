@@ -87,6 +87,10 @@ resource "google_cloud_run_v2_service" "stylist" {
         value = var.stylist_model
       }
       env {
+        name  = "STYLIST_FALLBACK_MODELS"
+        value = join(",", var.stylist_fallback_models)
+      }
+      env {
         name  = "ALLOWED_ORIGINS"
         value = join(",", local.allowed_origins)
       }
