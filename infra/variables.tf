@@ -86,8 +86,9 @@ variable "stylist_image" {
 }
 
 variable "stylist_model" {
-  type    = string
-  default = "gemini-flash-latest"
+  description = "Gemini model the stylist asks. On a free-tier key only the flash-lite models answered (docs/unknowns.md, G7)."
+  type        = string
+  default     = "gemini-3.5-flash-lite"
 }
 
 variable "hosting_site_id" {
