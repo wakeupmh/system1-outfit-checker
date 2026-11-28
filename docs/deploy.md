@@ -16,7 +16,8 @@ where each cloud's credentials go.
 ## Prerequisites
 
 1. **AWS credentials** for an account that can create IAM roles, ECR, SageMaker, Lambda and CloudWatch
-   resources. `aws sts get-caller-identity` must work.
+   resources. `aws sts get-caller-identity` must work. If they live under a named profile, export
+   `AWS_PROFILE=<name>` first: `aws`, `terraform` and the ECR login in the Makefile all read it.
 2. **GPU quota.** New accounts often have 0. Check the SageMaker quota `ml.g6.xlarge for endpoint usage`
    in the region you deploy to, and request 1 if it is 0:
 
