@@ -170,8 +170,8 @@ fix is to keep IPv6 on the Mac link-local, which needs no admin password:
 networksetup -setv6LinkLocal Wi-Fi          # undo with networksetup -setv6automatic Wi-Fi
 ```
 
-The setting belongs to the Wi-Fi service, not to one network, so it holds at the venue too. What was seen is
-in `docs/unknowns.md`, G9.
+The setting belongs to the Wi-Fi service, not to one network, so it should hold at the venue too. What was
+seen is in `docs/unknowns.md`, G9.
 
 ## When Firebase does not work from Terraform
 
