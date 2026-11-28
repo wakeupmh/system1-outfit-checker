@@ -133,8 +133,11 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   page.on("request", (r) => { if (r.url().endsWith("/facts")) factsCalls++; });
   const factsReq = page.waitForRequest((r) => r.url().endsWith("/facts"), { timeout: 30000 });
   const sent = page.waitForRequest((r) => r.url().endsWith("/choose"));
+  const woke = page.waitForRequest((r) => r.url().endsWith("/healthz"), { timeout: 5000 });
   await page.click("#decide");
   const body = (await sent).postDataJSON();
+  await woke;
+  log("DECIDIR woke the stylist while the decider works");
   if (body.occasion !== "Jantar romântico" || body.images.length !== 3) throw new Error(`bad /choose body: ${body.occasion}, ${body.images.length} images`);
   const sides = await page.evaluate((imgs) => Promise.all(imgs.map((src) => new Promise((ok, fail) => {
     const im = new Image();
