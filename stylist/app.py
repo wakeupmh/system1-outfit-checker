@@ -58,7 +58,7 @@ TIMEOUT_S = 20
 for minutes, and on a free-tier key the full flash models never answered (`docs/unknowns.md`, G7, G8)."""
 LETTERS = "ABC"
 FORMALITY_PT = {"athleisure": "esportivo", "casual": "casual", "smart_casual": "esporte fino", "formal": "formal", "party": "festa"}
-PALETTE_PT = {"neutral": "neutra", "monochrome": "monochromática", "earthy": "terrosa", "pastel": "pastel", "bold": "vibrante"}
+PALETTE_PT = {"neutral": "neutra", "monochrome": "monocromática", "earthy": "terrosa", "pastel": "pastel", "bold": "vibrante"}
 log = logging.getLogger("stylist")
 
 
