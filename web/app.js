@@ -366,8 +366,15 @@ function factsFor(images) {
   return factsCache.promise;
 }
 
+// Cloud Run scales the stylist to zero, and its cold start would come out of the 25 s the page gives it. Waking it
+// when a decision starts lets it start up while the decider works, so "Por quê?" finds it ready.
+function wakeStylist() {
+  fetch(`${CFG.stylistUrl}/healthz`, { mode: "no-cors" }).catch(() => {});
+}
+
 async function decide() {
   if (!dispatch({ type: "DECIDE" })) return;
+  wakeStylist();
   $("look-stage").scrollIntoView({ behavior: "smooth", block: "nearest" });
   thinkingClock();
   const { occasion, sent, slots } = look;
