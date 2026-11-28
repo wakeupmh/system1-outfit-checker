@@ -154,6 +154,20 @@ These items from `docs/unknowns.md` need a real account. Record the results ther
 - [ ] **C8 function URL.** A browser call from the hosting URL succeeds, so both Lambda permissions are in
       place.
 
+## When every Google request hangs
+
+On a network whose IPv6 route reaches nothing, `gcloud` and `pip` try the IPv6 addresses first and wait out
+the whole timeout on each, while browsers and `curl` fall back to IPv4 by themselves. The `gcloud-cli` cask
+then sits at its installer script, and `gcloud info --run-diagnostics` at "Checking network connection". The
+fix is to keep IPv6 on the Mac link-local, which needs no admin password:
+
+```bash
+networksetup -setv6LinkLocal Wi-Fi          # undo with networksetup -setv6automatic Wi-Fi
+```
+
+The setting belongs to the Wi-Fi service, not to one network, so it holds at the venue too. What was seen is
+in `docs/unknowns.md`, G9.
+
 ## When Firebase does not work from Terraform
 
 Terraform adds Firebase to the project with `google_firebase_project` and creates the hosting site. If
