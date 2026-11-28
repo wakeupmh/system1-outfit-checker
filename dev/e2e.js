@@ -133,7 +133,7 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   page.on("request", (r) => { if (r.url().endsWith("/facts")) factsCalls++; });
   const factsReq = page.waitForRequest((r) => r.url().endsWith("/facts"), { timeout: 30000 });
   const sent = page.waitForRequest((r) => r.url().endsWith("/choose"));
-  const woke = page.waitForRequest((r) => r.url().endsWith("/healthz"), { timeout: 5000 });
+  const woke = page.waitForRequest((r) => r.url().endsWith("/health"), { timeout: 5000 });
   await page.click("#decide");
   const body = (await sent).postDataJSON();
   await woke;

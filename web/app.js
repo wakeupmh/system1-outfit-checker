@@ -367,9 +367,10 @@ function factsFor(images) {
 }
 
 // Cloud Run scales the stylist to zero, and its cold start would come out of the 25 s the page gives it. Waking it
-// when a decision starts lets it start up while the decider works, so "Por quê?" finds it ready.
+// when a decision starts lets it start up while the decider works, so "Por quê?" finds it ready. /health, not
+// /healthz: Google's front end answers that one itself on Cloud Run, and the stylist never wakes.
 function wakeStylist() {
-  fetch(`${CFG.stylistUrl}/healthz`, { mode: "no-cors" }).catch(() => {});
+  fetch(`${CFG.stylistUrl}/health`, { mode: "no-cors" }).catch(() => {});
 }
 
 async function decide() {

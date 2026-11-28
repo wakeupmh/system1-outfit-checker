@@ -223,6 +223,9 @@ def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
         CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST"], allow_headers=["content-type"]
     )
 
+    # /health is the one the page and make warm call: on Cloud Run, Google's front end answers /healthz
+    # itself and the container never sees it (docs/unknowns.md, G15). /healthz stays for local runs.
+    @app.get("/health")
     @app.get("/healthz")
     def healthz():
         return {"ok": True}

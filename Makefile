@@ -91,7 +91,7 @@ down: config init
 
 warm sleep:
 	@curl -sS -X POST -w ' %{http_code}\n' -H "x-admin-key: $$($(TF) output -raw admin_key)" "$$($(TF) output -raw frontdoor_url)/$@"
-	@if [ "$@" = warm ]; then printf 'stylist '; curl -sS -m 60 -w ' %{http_code} in %{time_total}s\n' "$$($(TF) output -raw stylist_url)/healthz"; fi
+	@if [ "$@" = warm ]; then printf 'stylist '; curl -sS -m 60 -w ' %{http_code} in %{time_total}s\n' "$$($(TF) output -raw stylist_url)/health"; fi
 
 status:
 	@curl -sS -w ' %{http_code}\n' -H "x-demo-key: $$($(TF) output -raw demo_key)" "$$($(TF) output -raw frontdoor_url)/status"
