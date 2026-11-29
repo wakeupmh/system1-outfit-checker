@@ -252,3 +252,18 @@ def test_the_fallback_names_both_looser_looks():
     assert r.json()["advice"] == FALLBACK + (
         " para corrida no parque, o look B leva a melhor, com adequação 47 de 100 (esportivo, paleta vibrante)."
         " Os outros ficaram em 46 e 3.")
+
+
+def test_when_no_look_fits_the_stylist_and_fallback_say_so():
+    poor = {"occasion": "corrida no parque", "pick": 0, "confident": False, "margin": 0.30,
+            "looks": [{"fit": 12, "level": 0.90, "facts": {"person": 0.9, "formality": "casual", "palette": "neutral", "shoes": 0.9}},
+                      {"fit": 0, "level": 0.60, "facts": {"person": 0.9, "formality": "casual", "palette": "pastel", "shoes": 0.8}}]}
+    llm = RecordingLlm(model="rec")
+    llm.seen = []
+    assert client(llm).post("/style", json={"choice": poor}).json() == {"advice": "ok"}
+    text = " ".join(p.text for c in llm.seen for p in c.parts)
+    assert "nenhum dos 2 looks combina bem" in text and "look A com 12/100" in text and "Escolhido:" not in text
+    r = quick(SilentLlm(model="silent")).post("/style", json={"choice": poor})
+    assert r.json()["advice"] == FALLBACK + (
+        " para corrida no parque, nenhum dos looks combina bem (o mais próximo foi o look A, com 12 de 100 (casual, paleta neutra))."
+        " Vale procurar outra opção no guarda-roupa.")
