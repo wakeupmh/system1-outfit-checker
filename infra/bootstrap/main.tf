@@ -26,6 +26,12 @@ variable "github_repo" {
   type        = string
 }
 
+variable "github_sub_prefix" {
+  description = "Optional OIDC sub prefix when GitHub immutable subjects are enabled (e.g. repo:owner@id/name@id). Defaults to repo:<github_repo>."
+  type        = string
+  default     = null
+}
+
 variable "aws_region" {
   type    = string
   default = "us-east-1"
@@ -115,7 +121,7 @@ data "aws_iam_policy_document" "github_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repo}:environment:production"]
+      values   = ["${coalesce(var.github_sub_prefix, "repo:${var.github_repo}")}:environment:production"]
     }
   }
 }
