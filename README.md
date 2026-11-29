@@ -21,17 +21,8 @@ Instead of asking a vision LLM to generate a paragraph of reasoning, the decider
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  Browser["Browser (Firebase Hosting)<br/>Escolher o look + Termômetro"]
-  Frontdoor["Front Door<br/>AWS Lambda Function URL"]
-  Decider["Decider (Strands E2B v2)<br/>SageMaker ml.g6.xlarge (L4)<br/>scale-to-zero"]
-  Stylist["Stylist (ADK + Gemini Flash-Lite)<br/>Google Cloud Run (text-only)"]
+<img width="1026" height="579" alt="image" src="https://github.com/user-attachments/assets/6b2b55de-565a-4539-bfd1-1e5f835a864f" />
 
-  Browser -- "POST /choose, /facts, /score<br/>GET /status" --> Frontdoor
-  Frontdoor -- "InvokeEndpoint" --> Decider
-  Browser -- "POST /style (facts only)" --> Stylist
-```
 
 ### Measured performance
 
