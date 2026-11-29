@@ -228,6 +228,8 @@ function tick() {
 /* ---------- Escolher o look ---------- */
 
 const LETTERS = ["A", "B", "C"];
+// Below this fit score on every look, none of them suits the occasion: say so instead of calling it a tie.
+const NONE_FIT_MAX = 25;
 const OCCASIONS = ["Jantar romântico", "Show no sábado", "Trilha", "Corrida no parque", "Casamento"];
 const FORMALITY = { athleisure: "esportivo", casual: "casual", smart_casual: "esporte fino", formal: "formal", party: "festa" };
 const PALETTE = { neutral: "neutra", monochrome: "monocromática", earthy: "terrosa", pastel: "pastel", bold: "vibrante" };
@@ -542,9 +544,11 @@ function renderLook(prev) {
   const section = $("mode-look");
   const busy = m.phase === "thinking";
   const choice = m.phase === "revealed" ? m.choice : null;
+  const bestFit = choice ? Math.max(...choice.looks.map((l) => l.fit)) : 0;
+  const verdictKind = !choice ? "" : bestFit < NONE_FIT_MAX ? "none" : choice.confident ? "clear" : "tie";
   section.dataset.phase = m.phase;
   section.dataset.cam = m.cam;
-  section.dataset.verdict = choice ? (choice.confident ? "clear" : "tie") : "";
+  section.dataset.verdict = verdictKind;
   $("cam-off").hidden = m.cam === "on";
   $("cam-start").hidden = m.cam === "starting";
   $("cam-start").textContent = m.cam === "failed" ? "Tentar a câmera de novo" : "Ligar a câmera";
@@ -580,8 +584,8 @@ function renderLook(prev) {
     const k = choice ? m.sent.indexOf(i) : -1;
     const scored = k >= 0 ? choice.looks[k] : null;
     el.classList.toggle("scored", !!scored);
-    el.classList.toggle("picked", !!scored && k === choice.pick);
-    el.classList.toggle("lost", !!scored && k !== choice.pick);
+    el.classList.toggle("picked", !!scored && verdictKind !== "none" && k === choice.pick);
+    el.classList.toggle("lost", !!scored && (verdictKind === "none" || k !== choice.pick));
     el.classList.toggle("skipped", !!choice && !scored);
     el.style.setProperty("--fit", scored ? scored.fit : 0);
     el.style.setProperty("--order", Math.max(k, 0));
@@ -595,14 +599,20 @@ function renderLook(prev) {
   if (choice && choice !== prev.choice) {
     const margin = $("margin");
     const tag = document.createElement("b");
-    tag.textContent = choice.confident ? `VITÓRIA DO ${LETTERS[m.sent[choice.pick]]}` : "EMPATE TÉCNICO";
     const sub = document.createElement("span");
-    sub.textContent = `margem de ${num(choice.margin, 2)} nível`;
+    if (verdictKind === "none") {
+      tag.textContent = "NENHUM COMBINA";
+      sub.textContent = `melhor adequação: ${bestFit}/100 — hora de abrir o guarda-roupa`;
+    } else {
+      tag.textContent = choice.confident ? `VITÓRIA DO ${LETTERS[m.sent[choice.pick]]}` : "EMPATE TÉCNICO";
+      sub.textContent = `margem de ${num(choice.margin, 2)} nível`;
+    }
     margin.replaceChildren(tag, sub);
   }
   if (choice) {
     const explainBtn = $("explain");
-    explainBtn.textContent = choice.confident ? "Por quê?" : "Pedir desempate ao estilista";
+    explainBtn.textContent = verdictKind === "none" ? "Pedir sugestão ao estilista"
+      : choice.confident ? "Por quê?" : "Pedir desempate ao estilista";
     explainBtn.disabled = m.advice.status === "facts" || m.advice.status === "loading";
     const adv = $("look-advice");
     adv.hidden = m.advice.status === "none";

@@ -31,10 +31,11 @@ CHOICE_INSTRUCTION = (
     "adequação de 0 a 100 de cada look, o traje, a paleta de cores, a chance de haver uma pessoa e "
     "sapatos visíveis, qual look venceu e se a decisão foi confiante ou quase um empate. Responda em "
     "português do Brasil com 2 a 4 frases curtas explicando por que o look escolhido combina com a "
-    "ocasião, usando apenas esses fatos. Chame os looks pelas letras (look A, look B, look C). Se foi "
-    "quase um empate, diga isso e dê um critério para desempatar. Fale só das roupas, nunca do corpo, "
-    "rosto ou aparência da pessoa. Se o traje e a paleta de um look não vierem na mensagem, explique só "
-    "pela adequação e pela margem, sem inventar esses detalhes."
+    "ocasião, usando apenas esses fatos. Chame os looks pelas letras (look A, look B, look C). Se nenhum "
+    "look combinar com a ocasião (todos com adequação baixa), diga isso com bom humor e sugira o que "
+    "vestir no lugar. Se foi quase um empate, diga isso e dê um critério para desempatar. Fale só das "
+    "roupas, nunca do corpo, rosto ou aparência da pessoa. Se o traje e a paleta de um look não vierem "
+    "na mensagem, explique só pela adequação e pela margem, sem inventar esses detalhes."
 )
 
 CANNED_ADVICE = (
@@ -58,6 +59,8 @@ TIMEOUT_S = 20
 """How long `/style` waits for Gemini before it answers with the fallback. The Google client retries a refusal
 for minutes, and on a free-tier key the full flash models never answered (`docs/unknowns.md`, G7, G8)."""
 LETTERS = "ABC"
+# Matches web/app.js: below this fit score on every look, none suits the occasion.
+NONE_FIT_MAX = 25
 FORMALITY_PT = {"athleisure": "esportivo", "casual": "casual", "smart_casual": "esporte fino", "formal": "formal", "party": "festa"}
 PALETTE_PT = {"neutral": "neutra", "monochrome": "monocromática", "earthy": "terrosa", "pastel": "pastel", "bold": "vibrante"}
 log = logging.getLogger("stylist")
@@ -119,12 +122,19 @@ def describe(verdict: Verdict) -> str:
 
 
 def describe_choice(choice: Choice) -> str:
-    verdict = "confiante" if choice.confident else "quase um empate"
-    lines = [
-        f"Ocasião: {choice.occasion}",
-        f"Escolhido: look {LETTERS[choice.pick]} entre {len(choice.looks)} looks "
-        f"(margem {choice.margin:.2f} sobre o segundo; decisão {verdict}).",
-    ]
+    best = max(look.fit for look in choice.looks)
+    if best < NONE_FIT_MAX:
+        summary = (
+            f"Resultado: nenhum dos {len(choice.looks)} looks combina bem com a ocasião "
+            f"(melhor adequação: look {LETTERS[choice.pick]} com {best}/100)."
+        )
+    else:
+        verdict = "confiante" if choice.confident else "quase um empate"
+        summary = (
+            f"Escolhido: look {LETTERS[choice.pick]} entre {len(choice.looks)} looks "
+            f"(margem {choice.margin:.2f} sobre o segundo; decisão {verdict})."
+        )
+    lines = [f"Ocasião: {choice.occasion}", summary]
     for i, look in enumerate(choice.looks):
         line = f"Look {LETTERS[i]}: adequação {look.fit}/100."
         if look.facts:
@@ -149,6 +159,10 @@ def fallback_advice(verdict: Verdict | None, choice: Choice | None) -> str:
     lead = "O estilista não respondeu a tempo, então vai a leitura dos números:"
     if choice is not None:
         won, letter = choice.looks[choice.pick], LETTERS[choice.pick]
+        if max(look.fit for look in choice.looks) < NONE_FIT_MAX:
+            return (f"{lead} para {choice.occasion}, nenhum dos looks combina bem "
+                    f"(o mais próximo foi o look {letter}, com {won.fit} de 100{_details(won.facts)}). "
+                    "Vale procurar outra opção no guarda-roupa.")
         rest = [look.fit for i, look in enumerate(choice.looks) if i != choice.pick]
         if choice.confident:
             tail = f"Os outros ficaram em {' e '.join(str(f) for f in rest)}." if len(rest) > 1 else f"O outro ficou em {rest[0]}."

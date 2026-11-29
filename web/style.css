@@ -535,12 +535,14 @@ body[data-mode="meter"] #mode-meter { display: grid; }
   transform: rotate(-2deg);
   animation: pop .45s cubic-bezier(.2, 1.6, .4, 1) 2.3s both;
 }
-.look[data-verdict="tie"] .margin b { background: var(--orange); }
+.look[data-verdict="tie"] .margin b,
+.look[data-verdict="none"] .margin b { background: var(--orange); }
 .margin span { font-size: 1.1rem; font-weight: 700; animation: pop .3s ease-out 2.5s both; }
 @keyframes pop { from { opacity: 0; transform: scale(.6) rotate(6deg); } }
 .verdict-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
 .verdict-actions .btn { font-size: 1.2rem; }
-.look[data-verdict="tie"] #explain { background: var(--pink); }
+.look[data-verdict="tie"] #explain,
+.look[data-verdict="none"] #explain { background: var(--pink); }
 
 /* under the hood */
 .engine { border: var(--line); background: var(--white); box-shadow: 4px 4px 0 var(--ink); align-self: start; max-height: 100%; overflow: auto; }
