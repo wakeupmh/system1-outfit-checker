@@ -16,10 +16,10 @@ TF_STATE_BUCKET ?=
 TF_STATE_REGION ?= us-east-1
 TF_STATE_KEY    ?= outfit-checker/terraform.tfstate
 
-.PHONY: help config up down init repos images decider-image stylist-image apply web warm sleep status plan plan-offline fmt validate
+.PHONY: help config up down init repos images decider-image decider-image-cloud stylist-image apply web warm sleep status plan plan-offline fmt validate
 
 help:
-	@echo "make up | down | warm | sleep | status | plan | plan-offline | fmt | validate"
+	@echo "make up | down | warm | sleep | status | plan | plan-offline | fmt | validate | decider-image-cloud"
 
 # Settings come from infra/terraform.tfvars, or from TF_VAR_* env vars as in CI.
 config:
@@ -62,6 +62,36 @@ decider-image:
 		aws ecr get-login-password --region "$$region" | docker login --username AWS --password-stdin "$${repo%%/*}"; \
 		docker build --platform linux/amd64 $(if $(DECIDER_BASE),--build-arg BASE=$(DECIDER_BASE)) -t "$$repo:$$tag" decider; \
 		docker push "$$repo:$$tag"; \
+	fi
+
+# The decider image built on CodeBuild, for a laptop without the disk for a 13 GB image. It builds the commit
+# the tree is on, under the tag images computes from the same files, so commit and push decider/ first.
+decider-image-cloud:
+	tag=$$($(call dirhash,decider)); \
+	repo=$$($(TF) output -raw ecr_repo_url); \
+	region=$$($(call tfval,var.aws_region)); \
+	project="$$($(call tfval,var.name))-decider-builder"; \
+	if [ -n "$$(git status --porcelain -- decider)" ]; then echo "commit decider/ first: the build fetches the commit, not the tree" >&2; exit 1; fi; \
+	if aws ecr describe-images --region "$$region" --repository-name "$${repo#*/}" --image-ids imageTag="$$tag" >/dev/null 2>&1; then \
+		echo "decider:$$tag is already in ECR"; \
+	else \
+		id=$$(aws codebuild start-build --region "$$region" --project-name "$$project" \
+			--environment-variables-override name=IMAGE_TAG,value=$$tag name=SOURCE_COMMIT,value=$$(git rev-parse HEAD) \
+			$$( [ -n "$(DECIDER_BASE)" ] && echo "name=DECIDER_BASE,value=$(DECIDER_BASE)" ) \
+			--query build.id --output text); \
+		echo "CodeBuild build $$id"; \
+		for _ in $$(seq 1 720); do \
+			status=$$(aws codebuild batch-get-builds --region "$$region" --ids "$$id" --query 'builds[0].buildStatus' --output text); \
+			case "$$status" in SUCCEEDED|FAILED|FAULT|STOPPED|TIMED_OUT) break;; esac; sleep 5; \
+		done; \
+		echo "CodeBuild: $$status"; \
+		if [ "$$status" != SUCCEEDED ]; then \
+			stream=$$(aws codebuild batch-get-builds --region "$$region" --ids "$$id" --query 'builds[0].logs.deepLink' --output text \
+				| sed -E 's/\$$/%/g; s#.*log-events/##' | python3 -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.unquote(sys.stdin.read().strip())))'); \
+			aws logs get-log-events --region "$$region" --log-group-name "/aws/codebuild/$$project" --log-stream-name "$$stream" \
+				--query 'events[-40:].message' --output text | sed 's/^/  /'; \
+			exit 1; \
+		fi; \
 	fi
 
 stylist-image:

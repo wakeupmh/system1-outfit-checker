@@ -9,7 +9,8 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/infra"
-cp "$infra"/*.tf "$infra/.terraform.lock.hcl" "$work/infra/"
+# The .tf files, the lock file, and what they read with file(): the CodeBuild build spec.
+cp "$infra"/*.tf "$infra/.terraform.lock.hcl" "$infra"/*.yml "$work/infra/"
 
 if [ -f "$repo/frontdoor/handler.py" ]; then
   cp -r "$repo/frontdoor" "$work/frontdoor"

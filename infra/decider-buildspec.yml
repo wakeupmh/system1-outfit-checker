@@ -1,0 +1,22 @@
+# Builds decider/ for linux/amd64 on CodeBuild and pushes it to ECR. The Makefile target decider-image-cloud
+# passes SOURCE_COMMIT and IMAGE_TAG; the builder is an amd64 machine, so nothing runs under emulation.
+version: 0.2
+phases:
+  install:
+    commands:
+      - git init -q source
+      - git -C source remote add origin "$SOURCE_URL"
+      - git -C source fetch -q --depth 1 origin "$SOURCE_COMMIT"
+      - git -C source checkout -q FETCH_HEAD
+  pre_build:
+    commands:
+      # Docker comes with the standard images; privileged mode is what lets it run.
+      - nohup /usr/local/bin/dockerd --host=unix:///var/run/docker.sock > /tmp/dockerd.log 2>&1 &
+      - timeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
+      - aws ecr get-login-password --region "$AWS_DEFAULT_REGION" | docker login --username AWS --password-stdin "$REPO_URL"
+  build:
+    commands:
+      - cd source
+      - docker build $([ -n "${DECIDER_BASE:-}" ] && echo "--build-arg BASE=$DECIDER_BASE") -t "$REPO_URL:$IMAGE_TAG" decider
+      - docker push "$REPO_URL:$IMAGE_TAG"
+      - docker image inspect "$REPO_URL:$IMAGE_TAG" --format 'image {{.Size}} bytes, platform {{.Os}}/{{.Architecture}}'
