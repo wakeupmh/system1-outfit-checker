@@ -6,6 +6,10 @@ output "stylist_url" {
   value = google_cloud_run_v2_service.stylist.uri
 }
 
+output "cloudbuild_service_account" {
+  value = google_service_account.cloudbuild.email
+}
+
 output "hosting_url" {
   value = google_firebase_hosting_site.web.default_url
 }

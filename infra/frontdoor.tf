@@ -96,14 +96,9 @@ resource "aws_lambda_function_url" "frontdoor" {
   }
 }
 
-resource "aws_lambda_permission" "frontdoor_url" {
-  statement_id           = "FunctionURLAllowPublicAccess"
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.frontdoor.function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
-
+# Lambda adds the public InvokeFunctionUrl statement itself when the URL is NONE, as
+# FunctionURLAllowPublicAccess, so adding it here was a 409 that the provider retried for 5 minutes
+# (docs/unknowns.md, C8). InvokeFunction is the one new URLs also need.
 resource "aws_lambda_permission" "frontdoor_invoke" {
   statement_id             = "FunctionURLInvokeAllowPublicAccess"
   action                   = "lambda:InvokeFunction"

@@ -1,3 +1,10 @@
+# The provider reads every service, and every IAM binding, through the Cloud Resource Manager API, and
+# a new project does not have it on. So it goes on first, and the other services wait for it.
+resource "google_project_service" "cloudresourcemanager" {
+  service            = "cloudresourcemanager.googleapis.com"
+  disable_on_destroy = false
+}
+
 resource "google_project_service" "this" {
   for_each = toset([
     "artifactregistry.googleapis.com",
@@ -9,6 +16,8 @@ resource "google_project_service" "this" {
   ])
   service            = each.key
   disable_on_destroy = false
+
+  depends_on = [google_project_service.cloudresourcemanager]
 }
 
 resource "google_artifact_registry_repository" "stylist" {
@@ -23,6 +32,24 @@ resource "google_artifact_registry_repository" "stylist" {
       keep_count = 3
     }
   }
+
+  depends_on = [google_project_service.this]
+}
+
+# Cloud Build builds the stylist as this account. The project's default one has no role in a new
+# project, so it could not even read the uploaded source (docs/unknowns.md, G14).
+resource "google_service_account" "cloudbuild" {
+  account_id   = "${var.name}-cloudbuild"
+  display_name = "Outfit checker stylist builder (Cloud Build)"
+
+  depends_on = [google_project_service.this]
+}
+
+# Reads the uploaded source, writes the build log and pushes to Artifact Registry.
+resource "google_project_iam_member" "cloudbuild" {
+  project = var.gcp_project
+  role    = "roles/cloudbuild.builds.builder"
+  member  = google_service_account.cloudbuild.member
 
   depends_on = [google_project_service.this]
 }

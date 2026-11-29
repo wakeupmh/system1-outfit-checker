@@ -22,6 +22,11 @@ def test_healthz():
     assert client().get("/healthz").status_code == 200
 
 
+# The path the page and make warm call. Google's front end answers /healthz itself on Cloud Run.
+def test_health():
+    assert client().get("/health").status_code == 200
+
+
 def test_style_returns_the_agents_advice_with_cors_for_allowed_origins():
     r = client().post("/style", json={"verdict": VERDICT}, headers={"origin": ORIGIN})
     assert r.status_code == 200

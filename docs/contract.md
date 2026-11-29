@@ -10,7 +10,7 @@ Every component builds against this file. Change it here first.
 | `frontdoor/` | AWS Lambda with a function URL | Auth, routing to the decider, warm-up and status |
 | `stylist/` | Google Cloud Run | ADK agent with Gemini that turns a verdict into advice. Gets text only |
 | `web/` | Firebase Hosting | Webcam page |
-| `infra/` | Terraform, AWS and Google providers in one state | All cloud resources |
+| `infra/` | Terraform, AWS and Google providers in one state | All cloud resources. Turns on the Cloud Resource Manager API before the other Google services, because the provider reads them through it (`docs/unknowns.md`, G13) |
 | `dev/` | Docker Compose | The whole system on one machine |
 
 ## Questions (one source of truth)
@@ -67,7 +67,8 @@ The container downloads the weights from Hugging Face at startup.
 Lambda function URL (payload format 2.0). `/score` and `/status` need header `x-demo-key: <DEMO_KEY>`,
 which ships in the page. `/warm` and `/sleep` need `x-admin-key: <ADMIN_KEY>`, which never ships in the
 page. A missing or wrong key is 401, and an empty key locks its routes. CORS is set on the function URL,
-not in code.
+not in code. The URL is public, so Lambda adds the public `InvokeFunctionUrl` statement itself; Terraform
+adds only `InvokeFunction`, which new URLs need as well (`docs/unknowns.md`, C8).
 
 | Route | Does | Returns |
 |---|---|---|
@@ -85,13 +86,17 @@ is `live` when `DECIDER_URL/ping` answers 200.
 
 ## Stylist (`stylist/`)
 
-Cloud Run service, port from `$PORT` (default 8080).
+Cloud Run service, port from `$PORT` (default 8080). Its image is built on Cloud Build as Terraform's own
+service account, `<name>-cloudbuild`, because a new project's default one has no role (`docs/unknowns.md`,
+G14).
 
 - `POST /style` with body `{"verdict": <Verdict>}` returns `{"advice": "<2 to 4 short sentences>"}`.
 - The agent sees the verdict's score, level, and facts only. Never an image.
 - For a Choice, the dress code and palette go in in Portuguese (`esporte fino`, `neutra`), the way the page
   shows them. Given the identifiers, the model quoted `smart_casual` back on screen.
-- `GET /healthz` returns 200.
+- `GET /health` returns 200, and so does `GET /healthz`. The page and `make warm` call `/health`, because on
+  Cloud Run Google's front end answers `/healthz` itself and the container never sees it (`docs/unknowns.md`,
+  G15).
 - The stylist answers within `STYLIST_TIMEOUT_S` (default 20), split evenly across its models. When a model is
   late, refuses, fails or says nothing, the stylist asks the next one, `STYLIST_FALLBACK_MODELS` (default
   `gemini-3.1-flash-lite`). When the last of them does too, `/style` still answers 200 with
