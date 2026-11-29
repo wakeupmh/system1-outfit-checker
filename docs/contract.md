@@ -62,6 +62,10 @@ Env:
 
 The container downloads the weights from Hugging Face at startup.
 
+The image is built from `decider/` on the laptop by `make up`, or on CodeBuild when the laptop lacks the disk
+for it: `make decider-image-cloud` builds the commit the tree is on, under the tag `make up` computes from the
+same files, so `make up` then finds the image in ECR and skips its own build.
+
 ## Front door (`frontdoor/`)
 
 Lambda function URL (payload format 2.0). `/score` and `/status` need header `x-demo-key: <DEMO_KEY>`,
