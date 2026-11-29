@@ -72,6 +72,13 @@ alone, a photo with nobody in it can outrank a real outfit (a cats photo scored 
 tank's 1.33). The page fetches the facts once per set of photos right after the first decision, so "Por quê?"
 and a change of occasion rarely wait for them.
 
+Run together on 2026-11-28, the real decider and the real stylist (M12): `REHEARSAL OK`, and the talk's flow in
+the browser passed with both. For the talk on the Mac, close Chrome and Cursor and stop the Podman machine
+first, and keep about 11 GB of disk free for swap. Run one decision before the curtain, since the first takes
+32.7 s. The facts load starts 10 s after the first reveal and takes 8 s on the Mac, so "Por quê?" pressed inside
+those 18 s waits for them: 10.9 s seen. Talk for about 20 s first; with the facts in hand the reply took 1.3 s,
+measured on the second occasion.
+
 ### 2. The presenter's own looks
 
 Ask the presenter for 2 or 3 photos of the real looks for the talk: front-facing, full body, shoes visible,
