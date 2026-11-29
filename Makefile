@@ -54,6 +54,8 @@ images: decider-image stylist-image
 	printf 'decider_image_tag = "%s"\nstylist_image     = "%s/stylist:%s"\n' \
 		"$$decider_tag" "$$stylist_repo" "$$stylist_tag" > $(IMAGES)
 
+# BUILDX_NO_DEFAULT_ATTESTATIONS=1 prevents Docker Buildx from emitting an OCI image index
+# (application/vnd.oci.image.index.v1+json), which SageMaker rejects.
 decider-image:
 	if [ "$$($(call tfval,var.enable_gpu))" != true ]; then echo "enable_gpu is false, skipping the decider image"; exit 0; fi; \
 	tag=$$($(call dirhash,decider)); \
@@ -63,7 +65,7 @@ decider-image:
 		echo "decider:$$tag is already in ECR"; \
 	else \
 		aws ecr get-login-password --region "$$region" | docker login --username AWS --password-stdin "$${repo%%/*}"; \
-		docker build --platform linux/amd64 $(if $(DECIDER_BASE),--build-arg BASE=$(DECIDER_BASE)) -t "$$repo:$$tag" decider; \
+		BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build --platform linux/amd64 $(if $(DECIDER_BASE),--build-arg BASE=$(DECIDER_BASE)) -t "$$repo:$$tag" decider; \
 		docker push "$$repo:$$tag"; \
 	fi
 
