@@ -15,6 +15,7 @@ DECIDER_BASE ?=
 TF_STATE_BUCKET ?=
 TF_STATE_REGION ?= us-east-1
 TF_STATE_KEY    ?= outfit-checker/terraform.tfstate
+TF_LOCAL_STATE  ?=
 
 .PHONY: help config up down init repos images decider-image decider-image-cloud stylist-image apply web warm sleep status plan plan-offline fmt validate
 
@@ -33,6 +34,8 @@ init:
 	if [ -n "$(TF_STATE_BUCKET)" ]; then \
 		printf 'terraform {\n  backend "s3" {\n    bucket       = "%s"\n    key          = "%s"\n    region       = "%s"\n    use_lockfile = true\n  }\n}\n' \
 			"$(TF_STATE_BUCKET)" "$(TF_STATE_KEY)" "$(TF_STATE_REGION)" > infra/backend_override.tf; \
+	elif [ -f infra/backend_override.tf ] && [ "$(TF_LOCAL_STATE)" != "1" ]; then \
+		echo "infra/backend_override.tf exists but TF_STATE_BUCKET is unset; export TF_STATE_BUCKET or pass TF_LOCAL_STATE=1 to switch to local state." >&2; exit 1; \
 	else rm -f infra/backend_override.tf; fi
 	$(TF) init -input=false -reconfigure
 

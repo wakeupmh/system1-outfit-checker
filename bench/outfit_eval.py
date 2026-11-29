@@ -96,10 +96,22 @@ def jpeg_b64(im):
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def d1_scorer(model_id):
+def _resolve_device(device):
+    if device != "auto":
+        return device
+    import torch
+    if torch.cuda.is_available():
+        return "cuda"
+    if torch.backends.mps.is_available():
+        return "mps"
+    return "cpu"
+
+
+def d1_scorer(model_id, device="auto"):
     import torch
     from transformers import AutoModel
-    m = AutoModel.from_pretrained(model_id, trust_remote_code=True, dtype=torch.float32)
+    dev = _resolve_device(device)
+    m = AutoModel.from_pretrained(model_id, trust_remote_code=True, dtype=torch.float32).to(dev)
     def score(im):
         with torch.inference_mode():
             p = m.system_one(None, {"outfit": QUESTION}, [im])["answers"]["outfit"]["probabilities"]
@@ -108,10 +120,12 @@ def d1_scorer(model_id):
     return score
 
 
-def decider_scorer(model_id):
+def decider_scorer(model_id, device="auto"):
+    from strands_decider.cli import resolve_device
     from strands_decider.core import Request
     from strands_decider.decision import load_decision_engine
-    eng = load_decision_engine(model_id, device="cpu", dtype="bfloat16")
+    resolved = resolve_device(None if device == "auto" else device)
+    eng = load_decision_engine(model_id, device=resolved, dtype="bfloat16")
     def score(im):
         req = Request.model_validate({"state": "A webcam photo.", "images": [jpeg_b64(im)],
                                       "questions": {"outfit": QUESTION}})
@@ -119,10 +133,11 @@ def decider_scorer(model_id):
     return score
 
 
-def siglip_scorer(model_id):
+def siglip_scorer(model_id, device="auto"):
     import torch
     from transformers import AutoModel, AutoProcessor
-    m = AutoModel.from_pretrained(model_id).eval(); proc = AutoProcessor.from_pretrained(model_id)
+    dev = _resolve_device(device)
+    m = AutoModel.from_pretrained(model_id).to(dev).eval(); proc = AutoProcessor.from_pretrained(model_id)
     prompts = ["a photo with no person, or a person in pajamas or gym clothes",
                "a photo of a person in plain everyday basics",
                "a photo of a person in a neat, matching casual outfit",
@@ -130,6 +145,7 @@ def siglip_scorer(model_id):
                "a photo of a person in a striking high-fashion outfit"]
     def score(im):
         x = proc(text=prompts, images=im, padding="max_length", max_length=64, return_tensors="pt")
+        x = {k: v.to(dev) for k, v in x.items()}
         with torch.inference_mode():
             p = m(**x).logits_per_image.softmax(-1)[0].tolist()
         return sum(i * v for i, v in enumerate(p))
@@ -149,6 +165,8 @@ def main():
     ap.add_argument("--dir", help="folder of your own photos named <group>_*.jpg")
     ap.add_argument("--webcam", action="store_true", help="degrade images toward webcam frames first")
     ap.add_argument("--threads", type=int, help="CPU threads, to estimate smaller machines")
+    ap.add_argument("--device", default="auto", choices=["auto", "mps", "cuda", "cpu"],
+                    help="device to run on (default: auto)")
     a = ap.parse_args()
     if a.threads:
         import torch
@@ -160,7 +178,7 @@ def main():
     if a.webcam:
         images = [(name, group, webcam(im)) for name, group, im in images]
     t = time.perf_counter()
-    score = {"d1": d1_scorer, "decider": decider_scorer, "siglip": siglip_scorer}[a.kind](model_id)
+    score = {"d1": d1_scorer, "decider": decider_scorer, "siglip": siglip_scorer}[a.kind](model_id, a.device)
     print(f"model {model_id}  load {time.perf_counter() - t:.1f}s", flush=True)
     score(images[0][2])  # warm-up
     res, times = {}, []
@@ -170,11 +188,16 @@ def main():
         print(f"{dt:6.2f}s  {group:6s} {name:22s} level {s:.2f}", flush=True)
     means = {g: statistics.mean(v) for g, v in res.items()}
     rest = [s for g, v in res.items() if g != "styled" for s in v]
-    a_ = auc(res["styled"], rest)
     order = [g for g in GROUPS if g in means]
-    ok = all(means[x] < means[y] for x, y in zip(order, order[1:])) and a_ >= 0.85
+    if "styled" in res and rest:
+        a_ = auc(res["styled"], rest)
+        auc_str = f"  AUC(styled vs rest) {a_:.2f}"
+        ok = all(means[x] < means[y] for x, y in zip(order, order[1:])) and a_ >= 0.85
+    else:
+        auc_str = "  AUC(styled vs rest) n/a"
+        ok = len(order) >= 2 and all(means[x] < means[y] for x, y in zip(order, order[1:]))
     print("means " + "  ".join(f"{g} {means[g]:.2f}" for g in order)
-          + f"  AUC(styled vs rest) {a_:.2f}  median {statistics.median(times):.2f}s/frame"
+          + f"{auc_str}  median {statistics.median(times):.2f}s/frame"
           f"  -> {'PASS' if ok else 'FAIL'}")
 
 

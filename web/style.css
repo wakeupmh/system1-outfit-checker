@@ -154,8 +154,9 @@ body[data-mode="meter"] #mode-meter { display: grid; }
   box-shadow: var(--shadow);
   animation: pop .35s cubic-bezier(.2, 1.4, .4, 1) both;
 }
-.bubble[data-tone="facts"], .bubble[data-tone="loading"] { color: var(--muted); font-style: italic; }
-/* A fallback: the numbers read plainly, because Gemini answered late or not at all. */
+/* `fallback`: the numbers read plainly, because Gemini answered late or not at all. */
+.bubble[data-tone="facts"],
+.bubble[data-tone="loading"],
 .bubble[data-tone="fallback"] { color: var(--muted); font-style: italic; }
 .bubble[data-tone="error"] { background: var(--orange); }
 
@@ -463,7 +464,7 @@ body[data-mode="meter"] #mode-meter { display: grid; }
   justify-content: center;
   align-items: flex-start;
   gap: 2rem;
-  padding: 5.5rem 2.5rem 2rem;
+  padding: calc(var(--occasion-h, 4.5rem) + 2rem) 2.5rem 2rem;
 }
 .look[data-phase="revealed"] .polaroid { flex: 0 1 30%; padding: .75rem .75rem 1rem; box-shadow: 8px 8px 0 var(--ink); }
 .look[data-phase="revealed"] .polaroid.skipped { display: none; }
@@ -515,9 +516,19 @@ body[data-mode="meter"] #mode-meter { display: grid; }
 @keyframes slam {
   from { opacity: 0; transform: translate(-50%, -50%) rotate(-35deg) scale(2.6); }
 }
-.look[data-phase="revealed"] .polaroid.picked { animation: lift .4s ease-out 2s both; }
-@keyframes lift { to { transform: rotate(0) translateY(-.6rem) scale(1.04); box-shadow: 12px 12px 0 var(--pink), 12px 12px 0 3px var(--ink); } }
-@keyframes lift-sm { to { transform: rotate(0) translateY(-.3rem); box-shadow: 5px 5px 0 var(--pink), 5px 5px 0 2px var(--ink); } }
+.look[data-phase="revealed"] .polaroid.picked {
+  --lift-y: -.6rem;
+  --lift-scale: 1.04;
+  --lift-shadow: 12px;
+  --lift-stroke: 3px;
+  animation: lift .4s ease-out 2s both;
+}
+@keyframes lift {
+  to {
+    transform: rotate(0) translateY(var(--lift-y)) scale(var(--lift-scale));
+    box-shadow: var(--lift-shadow) var(--lift-shadow) 0 var(--pink), var(--lift-shadow) var(--lift-shadow) 0 var(--lift-stroke) var(--ink);
+  }
+}
 .polaroid.lost { animation: fade .5s ease-out 2s both; }
 @keyframes fade { to { opacity: .8; filter: grayscale(.7); } }
 
@@ -545,7 +556,7 @@ body[data-mode="meter"] #mode-meter { display: grid; }
 .look[data-verdict="none"] #explain { background: var(--pink); }
 
 /* under the hood */
-.engine { border: var(--line); background: var(--white); box-shadow: 4px 4px 0 var(--ink); align-self: start; max-height: 100%; overflow: auto; }
+.engine { border: var(--line); background: var(--white); box-shadow: 4px 4px 0 var(--ink); align-self: start; }
 .engine summary {
   position: sticky;
   top: 0;
@@ -648,12 +659,25 @@ body[data-mode="meter"] #mode-meter { display: grid; }
 
 ::view-transition-group(*) { animation-duration: .55s; animation-timing-function: cubic-bezier(.3, 1.2, .4, 1); }
 
+/* ---------- presenter key dialog ---------- */
+.key-dialog {
+  width: min(92vw, 26rem);
+  padding: 1.25rem;
+  border: var(--heavy);
+  background: var(--white);
+  box-shadow: 8px 8px 0 var(--ink);
+}
+.key-dialog::backdrop { background: rgba(0, 0, 0, .55); }
+.key-form { display: grid; gap: .85rem; }
+.key-form p { margin: 0; font-size: 1rem; color: var(--muted); }
+.key-actions { display: flex; justify-content: flex-end; gap: .75rem; }
+
 /* ---------- desktop and projector: one screen, the video fills the left ---------- */
 @media (min-width: 900px) and (min-height: 560px) {
   body { height: 100svh; }
-  main { min-height: 0; }
-  .mode { height: 100%; }
-  .meter .stage { height: 100%; }
+  main { min-height: 0; overflow-y: auto; }
+  .look { min-height: 100%; }
+  .meter, .meter .stage { height: 100%; }
 }
 
 /* ---------- phone ---------- */
@@ -677,8 +701,8 @@ body[data-mode="meter"] #mode-meter { display: grid; }
   .empty-letter { font-size: 2.6rem; }
   .btn-sm { font-size: .85rem; padding: .4em .3em; }
   .btn-decide { font-size: 2.4rem; }
-  .look[data-phase="revealed"] .slots { gap: .6rem; padding: 5rem .9rem .8rem .7rem; align-self: stretch; align-items: center; }
-  .look[data-phase="revealed"] .polaroid.picked { animation-name: lift-sm; }
+  .look[data-phase="revealed"] .slots { gap: .6rem; padding: calc(var(--occasion-h, 3.5rem) + 1.5rem) .9rem .8rem .7rem; align-self: stretch; align-items: center; }
+  .look[data-phase="revealed"] .polaroid.picked { --lift-y: -.3rem; --lift-scale: 1; --lift-shadow: 5px; --lift-stroke: 2px; }
   .look[data-phase="revealed"] .polaroid { flex-basis: 32%; padding: .35rem .35rem .5rem; box-shadow: 4px 4px 0 var(--ink); }
   .look[data-phase="revealed"] .letter { width: 2rem; height: 2rem; font-size: 1.1rem; top: -.6rem; left: -.6rem; }
   .polaroid.scored .score { flex-direction: column; align-items: stretch; gap: .25rem; }

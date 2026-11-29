@@ -115,7 +115,6 @@ resource "aws_sagemaker_inference_component" "decider" {
 
     startup_parameters {
       container_startup_health_check_timeout_in_seconds = 900
-      model_data_download_timeout_in_seconds            = 900
     }
   }
 
@@ -149,7 +148,7 @@ resource "aws_appautoscaling_policy" "decider_scale_in" {
 
   target_tracking_scaling_policy_configuration {
     target_value       = 1
-    scale_in_cooldown  = 1800
+    scale_in_cooldown  = 600
     scale_out_cooldown = 300
 
     predefined_metric_specification {

@@ -32,9 +32,11 @@ from decider.questions import (
 
 DEFAULT_MODEL = "StrandsAgents/strands-decider-E2B-gemma4-v2-2611"
 MAX_SIDE = 512
+MAX_IMAGE_B64 = 5_000_000
 MAX_OCCASION = 120
 MIN_LOOKS, MAX_LOOKS = 2, 3
 MIN_FACTS = 1
+LOCK_TIMEOUT_S = float(os.environ.get("DECIDER_LOCK_TIMEOUT_S", "15"))
 log = logging.getLogger("decider")
 
 
@@ -46,14 +48,25 @@ class BadImage(BadRequest):
     pass
 
 
+class BusyError(RuntimeError):
+    pass
+
+
 def decode_image(value: object) -> str:
     """Base64 JPEG of the image, at most MAX_SIDE px, from a base64 string with an optional data: prefix."""
     if not isinstance(value, str) or not value:
         raise BadImage("image must be a base64 string")
-    b64 = value.split(",", 1)[1] if value.startswith("data:") else value
+    if value.startswith("data:"):
+        if "," not in value:
+            raise BadImage("malformed data URL")
+        b64 = value.split(",", 1)[1]
+    else:
+        b64 = value
+    if len(b64) > MAX_IMAGE_B64:
+        raise BadImage("image too large")
     try:
         image = Image.open(io.BytesIO(base64.b64decode(b64, validate=True))).convert("RGB")
-    except (binascii.Error, UnidentifiedImageError, OSError) as e:
+    except (binascii.Error, UnidentifiedImageError, Image.DecompressionBombError, OSError) as e:
         raise BadImage(f"not an image: {e}") from e
     image.thumbnail((MAX_SIDE, MAX_SIDE))
     buf = io.BytesIO()
@@ -86,15 +99,14 @@ def parse_invocation(body: object) -> ScoreRequest | ChooseRequest | FactsReques
         images = body["images"]
         if not isinstance(images, list) or not MIN_FACTS <= len(images) <= MAX_LOOKS:
             raise BadRequest(f"images must be a list of {MIN_FACTS} to {MAX_LOOKS} images")
-        decoded = tuple(decode_image(i) for i in images)
         if "occasion" not in body:
-            return FactsRequest(decoded)
+            return FactsRequest(tuple(decode_image(i) for i in images))
         occasion = body["occasion"]
         if not isinstance(occasion, str) or not 1 <= len(occasion.strip()) <= MAX_OCCASION:
             raise BadRequest(f"occasion must be 1 to {MAX_OCCASION} characters")
         if len(images) < MIN_LOOKS:
             raise BadRequest(f"a choice needs {MIN_LOOKS} to {MAX_LOOKS} images")
-        return ChooseRequest(occasion.strip(), decoded)
+        return ChooseRequest(occasion.strip(), tuple(decode_image(i) for i in images))
     raise BadRequest('body must be {"image": ...}, {"occasion": ..., "images": [...]} or {"images": [...]}')
 
 
@@ -168,7 +180,7 @@ class DeciderEngine:
         return [self._evaluate(FRAME_STATE, image, FACT_QUESTIONS) for image in images]
 
 
-def build_app(load_engine) -> FastAPI:
+def build_app(load_engine, lock_timeout_s: float = LOCK_TIMEOUT_S) -> FastAPI:
     """`load_engine()` returns an object with `.model`, `.answer(image_b64) -> answers`,
     `.answer_looks(occasion, images) -> [answers]` and `.answer_facts(images) -> [answers]`."""
     slot: dict = {"engine": None, "error": None}
@@ -205,32 +217,38 @@ def build_app(load_engine) -> FastAPI:
         except ValueError as e:
             return JSONResponse({"error": str(e)}, status_code=400)
         run = {ScoreRequest: score, ChooseRequest: choose, FactsRequest: facts}[type(parsed)]
-        return await run_in_threadpool(run, engine, parsed, lock)
+        try:
+            return await run_in_threadpool(run, engine, parsed, lock, lock_timeout_s)
+        except BusyError:
+            return JSONResponse({"error": "busy"}, status_code=503)
 
     return app
 
 
-def score(engine, req: ScoreRequest, lock: threading.Lock) -> dict:
-    with lock:
+def _run_locked(lock: threading.Lock, timeout_s: float, fn):
+    if not lock.acquire(timeout=timeout_s):
+        raise BusyError("decider busy")
+    try:
         t = time.perf_counter()
-        answers = engine.answer(req.image)
+        result = fn()
         ms = (time.perf_counter() - t) * 1000
+        return result, ms
+    finally:
+        lock.release()
+
+
+def score(engine, req: ScoreRequest, lock: threading.Lock, lock_timeout_s: float = LOCK_TIMEOUT_S) -> dict:
+    answers, ms = _run_locked(lock, lock_timeout_s, lambda: engine.answer(req.image))
     return to_verdict(answers, ms, engine.model)
 
 
-def choose(engine, req: ChooseRequest, lock: threading.Lock) -> dict:
-    with lock:
-        t = time.perf_counter()
-        looks = engine.answer_looks(req.occasion, req.images)
-        ms = (time.perf_counter() - t) * 1000
+def choose(engine, req: ChooseRequest, lock: threading.Lock, lock_timeout_s: float = LOCK_TIMEOUT_S) -> dict:
+    looks, ms = _run_locked(lock, lock_timeout_s, lambda: engine.answer_looks(req.occasion, req.images))
     return to_choice(req.occasion, looks, ms, engine.model)
 
 
-def facts(engine, req: FactsRequest, lock: threading.Lock) -> dict:
-    with lock:
-        t = time.perf_counter()
-        answers = engine.answer_facts(req.images)
-        ms = (time.perf_counter() - t) * 1000
+def facts(engine, req: FactsRequest, lock: threading.Lock, lock_timeout_s: float = LOCK_TIMEOUT_S) -> dict:
+    answers, ms = _run_locked(lock, lock_timeout_s, lambda: engine.answer_facts(req.images))
     return to_facts(answers, ms, engine.model)
 
 

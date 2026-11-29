@@ -14,3 +14,4 @@ infra/.build/
 web/config.js
 firebase.json
 .firebase/
+.DS_Store

@@ -5,7 +5,7 @@ Two GitHub Actions workflows:
 | Workflow | Runs on | Does |
 |---|---|---|
 | `ci` | every pull request, and pushes to `main` | `pytest`, the browser e2e check with mock models, `terraform validate`, the offline plan, and a check of `infra/bootstrap` |
-| `deploy` | merges to `main`, or by hand | `make up` on both clouds, then `make sleep` so the GPU does not bill idle. By hand it also runs `warm`, `sleep`, `status` or `down` |
+| `deploy` | merges to `main` (ignoring `docs/**`, `**.md`, `bench/**`, `tests/**`), or by hand | `make up` on both clouds, then `make sleep` so the GPU does not bill idle. By hand it also runs `warm`, `sleep`, `status` or `down` |
 
 `ci` needs no settings. `deploy` needs the setup below once.
 
@@ -21,8 +21,9 @@ GitHub environment (`production`), and hands the job short-lived credentials:
 
 The only secret is the Gemini API key, which is an app setting rather than a cloud login.
 
-All of it lives in the GitHub environment named `production`
-(Settings > Environments > production):
+The workflow runs in the `production` GitHub environment. Keep `GEMINI_API_KEY` as a secret on `production`
+(Settings > Environments > production) and set the non-secret variables either as repository variables
+(Settings > Secrets and variables > Actions > Variables, matching `infra/bootstrap` output) or on `production`:
 
 | Name | Kind | Value |
 |---|---|---|
@@ -34,10 +35,11 @@ All of it lives in the GitHub environment named `production`
 | `GCP_WIF_PROVIDER` | Variable | From the bootstrap output |
 | `GCP_DEPLOY_SA` | Variable | From the bootstrap output |
 | `GCP_REGION` | Variable, optional | Default `us-central1` |
+| `FRONTDOOR_CONCURRENCY` | Variable, optional | Default `-1` (passed as `TF_VAR_frontdoor_concurrency`) |
 | `KEEP_WARM` | Variable, optional | `true` skips the `make sleep` after a deploy |
 
-Putting them on the environment rather than the repository means you can add required reviewers to
-`production`, so a merge waits for your approval before it spends money.
+Using the `production` environment lets you add required reviewers so a merge waits for approval before it
+spends money.
 
 ## One-time setup
 
@@ -59,6 +61,8 @@ It creates:
   `production` environment, and its IAM rights only reach roles named `outfit-*`.
 - A Workload Identity pool and provider in Google that only accept this repository's `production`
   environment, and the service account `outfit-github-deploy` with the roles the stack needs.
+  If GitHub immutable OIDC subjects are enabled, set `github_sub_prefix` in `infra/bootstrap/terraform.tfvars`
+  (e.g. `repo:owner@id/name@id`; defaults to `repo:<github_repo>`).
 
 Then create the `production` environment in GitHub and copy the outputs into it, plus the
 `GEMINI_API_KEY` secret. Last, set the repository variable `DEPLOY_ENABLED` to `true` (Settings >
@@ -91,9 +95,8 @@ Actions > deploy > Run workflow, then pick:
 - `down` with confirm `destroy` to delete everything on both clouds. The state bucket and the bootstrap
   resources stay.
 
-## What is not verified
+## Verification status
 
-The workflows have not run against real accounts yet. Untested on a real run: the OIDC and Workload
-Identity sign-ins, Firebase Hosting deploys with Workload Identity credentials, whether the deploy role's
-IAM rights cover every call Terraform makes, and building the CUDA decider image on a hosted runner's
-disk.
+Verified in live runs (PR #22 `f7f9cb1`): AWS OIDC sign-in, Google Workload Identity Federation, Firebase
+Hosting deploys, IAM/Terraform permissions, and the `deploy` workflow (`up`, `warm`, `sleep`, `status`) all
+succeed against the real accounts.

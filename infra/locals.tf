@@ -20,5 +20,5 @@ locals {
     "https://${local.hosting_site_id}.web.app",
     "https://${local.hosting_site_id}.firebaseapp.com",
   ]
-  allowed_origins = concat(local.hosting_origins, ["http://localhost:9000"])
+  allowed_origins = local.hosting_origins
 }

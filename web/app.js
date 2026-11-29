@@ -9,6 +9,7 @@ const MAX_SIDE = 512;
 const SMOOTH = 0.2;
 const POLL_MS = 5000;
 const LIVE_LIMIT_MS = 5 * 60 * 1000;
+const METER_TIMEOUT_MS = 15000;
 const CHOOSE_TIMEOUT_MS = 60000;
 // The stylist gives up on Gemini after 20 s and answers with the numbers; the page gives up on it a little later.
 const STYLIST_TIMEOUT_MS = 25000;
@@ -90,7 +91,7 @@ const num = (x, digits) => x.toLocaleString("pt-BR", { minimumFractionDigits: di
 
 /* ---------- Termômetro ---------- */
 
-let state = "off", epoch = 0;
+let state = "off", epoch = 0, tickRaf = 0;
 let raw = null, shown = 0, lastVerdict = null;
 
 const ENTER = {
@@ -118,6 +119,7 @@ const ENTER = {
     }
   },
   async live(my) {
+    if (!tickRaf) tickRaf = requestAnimationFrame(tick);
     const until = Date.now() + LIVE_LIMIT_MS;
     while (my === epoch) {
       if (Date.now() > until) return go("paused", "pausado depois de 5 minutos pra poupar GPU");
@@ -125,9 +127,9 @@ const ENTER = {
       if (!frame) { await sleep(100); continue; }
       let res;
       try {
-        res = await api("POST", "/score", { image: frame });
+        res = await api("POST", "/score", { image: frame }, {}, AbortSignal.timeout(METER_TIMEOUT_MS));
       } catch (e) {
-        if (my === epoch) go("error", "front door fora do ar");
+        if (my === epoch) go("error", e.name === "TimeoutError" ? "front door demorou demais" : "front door fora do ar");
         return;
       }
       if (my !== epoch) return;
@@ -150,6 +152,7 @@ const ENTER = {
 function go(next, detail) {
   if (!(next in ENTER)) { detail = `estado desconhecido ${next}`; next = "error"; }
   state = next;
+  if (next !== "live" && tickRaf) { cancelAnimationFrame(tickRaf); tickRaf = 0; }
   const my = ++epoch;
   const badge = $("state");
   badge.dataset.state = next;
@@ -165,30 +168,44 @@ function go(next, detail) {
 
 async function checkStatus(my) {
   try {
-    const res = await api("GET", "/status");
+    const res = await api("GET", "/status", undefined, {}, AbortSignal.timeout(METER_TIMEOUT_MS));
     if (my !== epoch) return;
     if (res.status !== 200) return go("error", res.body.error || `status falhou (${res.status})`);
     if (res.body.state !== state) go(res.body.state);
   } catch (e) {
-    if (my === epoch) go("error", "front door fora do ar");
+    if (my === epoch) go("error", e.name === "TimeoutError" ? "front door demorou demais" : "front door fora do ar");
   }
 }
 
 // The presenter key starts the GPU. It never ships in config.js, so visitors cannot run up the bill.
+let keyPromise = null;
 function adminKey() {
   let key = null;
   try { key = sessionStorage.getItem("adminKey"); } catch (e) {}
-  if (!key) key = window.prompt("Chave do apresentador pra ligar o modelo:");
-  if (key) { try { sessionStorage.setItem("adminKey", key); } catch (e) {} }
-  return key;
+  if (key) return Promise.resolve(key);
+  if (keyPromise) return keyPromise;
+  const dialog = $("key-dialog"), input = $("key-input");
+  keyPromise = new Promise((resolve) => {
+    dialog.addEventListener("close", () => {
+      const val = dialog.returnValue === "ok" ? input.value : null;
+      input.value = "";
+      keyPromise = null;
+      if (val) { try { sessionStorage.setItem("adminKey", val); } catch (e) {} }
+      resolve(val);
+    }, { once: true });
+    input.value = "";
+    dialog.showModal();
+    input.focus();
+  });
+  return keyPromise;
 }
 
 async function warm() {
-  const key = adminKey();
+  const key = await adminKey();
   if (!key) return;
   $("warm").disabled = true;
   try {
-    const res = await api("POST", "/warm", undefined, { "x-admin-key": key });
+    const res = await api("POST", "/warm", undefined, { "x-admin-key": key }, AbortSignal.timeout(METER_TIMEOUT_MS));
     if (res.status === 401) {
       try { sessionStorage.removeItem("adminKey"); } catch (e) {}
       return go("cold", "chave do apresentador errada");
@@ -196,7 +213,7 @@ async function warm() {
     if (res.status !== 202) return go("error", res.body.error || `aquecer falhou (${res.status})`);
     go(res.body.state === "live" ? "live" : "warming");
   } catch (e) {
-    go("error", "front door fora do ar");
+    go("error", e.name === "TimeoutError" ? "front door demorou demais" : "front door fora do ar");
   } finally {
     $("warm").disabled = false;
   }
@@ -215,6 +232,7 @@ async function styleMe() {
 }
 
 function tick() {
+  if (state !== "live") { tickRaf = 0; return; }
   if (raw !== null) {
     shown += SMOOTH * (raw - shown);
     const v = Math.round(shown);
@@ -222,7 +240,7 @@ function tick() {
     $("fill").style.width = `${shown}%`;
     $("mood").textContent = MOODS.find(([min]) => v >= min)[1];
   }
-  requestAnimationFrame(tick);
+  tickRaf = requestAnimationFrame(tick);
 }
 
 /* ---------- Escolher o look ---------- */
@@ -262,6 +280,7 @@ const blankLook = (cam = "off") => ({
   choice: null,
   facts: null,
   error: "",
+  cold: false,
   advice: { status: "none", text: "" },
 });
 let look = blankLook();
@@ -286,10 +305,10 @@ const STEPS = {
   },
   thinking: {
     RESULT: (m, a) => ({ ...m, phase: "revealed", choice: a.choice }),
-    FAIL: (m, a) => ({ ...m, phase: "failed", error: a.error }),
+    FAIL: (m, a) => ({ ...m, phase: "failed", error: a.error, cold: !!a.cold }),
   },
   revealed: {
-    ASK: (m) => (m.advice.status === "none" || m.advice.status === "done" || m.advice.status === "error"
+    ASK: (m) => (m.advice.status !== "facts" && m.advice.status !== "loading"
       ? { ...m, advice: { status: m.facts ? "loading" : "facts", text: "" } } : m),
     // Facts that arrived before anyone asked: shown under the cards, kept for the stylist.
     PREFETCHED: (m, a) => (a.choice === m.choice && !m.facts ? { ...m, facts: a.facts } : m),
@@ -301,6 +320,7 @@ const STEPS = {
   },
   failed: {
     DECIDE: (m) => STEPS.editing.DECIDE(m),
+    FAIL: (m, a) => ({ ...m, error: a.error, cold: !!a.cold }),
   },
 };
 
@@ -310,7 +330,7 @@ function reduce(m, a) {
     if (m.phase === "thinking") return m;
     const next = EDITS[a.type](m, a);
     if (next === m) return m;
-    return { ...next, phase: "editing", choice: null, facts: null, error: "", advice: { status: "none", text: "" } };
+    return { ...next, phase: "editing", choice: null, facts: null, error: "", cold: false, advice: { status: "none", text: "" } };
   }
   const step = STEPS[m.phase][a.type];
   return step ? step(m, a) : m;
@@ -348,22 +368,26 @@ function parseFacts(body, sent) {
 // What the page says when the front door answers 503: the decider has no copy running.
 const coldMessage = (body) => body.state === "warming"
   ? "O modelo ainda está aquecendo. Tenta de novo em alguns segundos."
-  : "O modelo está dormindo. Aqueça no Termômetro com a chave do apresentador.";
+  : "O modelo está dormindo. Aqueça com a chave do apresentador.";
 
 // The decider answers one request at a time, so prefetching right after a reveal would make an immediate change
 // of occasion wait behind /facts. Prefetch only once the result has been on screen this long.
 const FACTS_PREFETCH_MS = 10000;
 // Facts depend on the photos, not the occasion, so one /facts call serves every decision on the same looks.
 // A failed call is forgotten, so the next ask retries it.
-let factsCache = { key: "", promise: null };
+let factsCache = { key: "", promise: null, facts: null };
 function factsFor(images) {
   const key = images.join("|");
   if (factsCache.key !== key) {
     const promise = api("POST", "/facts", { images }, {}, AbortSignal.timeout(CHOOSE_TIMEOUT_MS))
       .then((res) => (res.status === 200 ? parseFacts(res.body, images.length) : null))
       .catch(() => null);
-    factsCache = { key, promise };
-    promise.then((facts) => { if (!facts && factsCache.key === key) factsCache = { key: "", promise: null }; });
+    factsCache = { key, promise, facts: null };
+    promise.then((facts) => {
+      if (factsCache.key !== key) return;
+      if (facts) factsCache.facts = facts;
+      else factsCache = { key: "", promise: null, facts: null };
+    });
   }
   return factsCache.promise;
 }
@@ -376,6 +400,7 @@ function wakeStylist() {
 }
 
 async function decide() {
+  if (!CFG) return dispatch({ type: "FAIL", error: "config.js não encontrado." });
   if (!dispatch({ type: "DECIDE" })) return;
   wakeStylist();
   $("look-stage").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -388,15 +413,43 @@ async function decide() {
   } catch (e) {
     return dispatch({ type: "FAIL", error: e.name === "TimeoutError" ? "Demorou demais. Tenta de novo?" : "Front door fora do ar." });
   }
-  if (res.status === 503) return dispatch({ type: "FAIL", error: coldMessage(res.body) });
+  if (res.status === 503) return dispatch({ type: "FAIL", error: coldMessage(res.body), cold: res.body.state !== "warming" });
   if (res.status !== 200) return dispatch({ type: "FAIL", error: res.body.error || `A decisão falhou (${res.status}).` });
   const choice = parseChoice(res.body, sent.length);
   dispatch(choice ? { type: "RESULT", choice } : { type: "FAIL", error: "Resposta inesperada do modelo." });
   if (!choice) return;
+  if (factsCache.key === images.join("|") && factsCache.facts) {
+    dispatch({ type: "PREFETCHED", choice, facts: factsCache.facts });
+    return;
+  }
   setTimeout(() => {
     if (look.choice !== choice) return;
     factsFor(images).then((facts) => { if (facts) dispatch({ type: "PREFETCHED", choice, facts }); });
   }, FACTS_PREFETCH_MS);
+}
+
+async function warmFromLook() {
+  const key = await adminKey();
+  if (!key) return;
+  $("look-warm").disabled = true;
+  try {
+    const res = await api("POST", "/warm", undefined, { "x-admin-key": key }, AbortSignal.timeout(METER_TIMEOUT_MS));
+    if (res.status === 401) {
+      try { sessionStorage.removeItem("adminKey"); } catch (e) {}
+      return dispatch({ type: "FAIL", error: "Chave do apresentador errada.", cold: true });
+    }
+    if (res.status !== 202) {
+      return dispatch({ type: "FAIL", error: res.body.error || `Aquecer falhou (${res.status}).`, cold: true });
+    }
+    const msg = res.body.state === "live"
+      ? "Modelo pronto! Clica em DECIDIR."
+      : "Modelo aquecendo… Tenta decidir em alguns segundos.";
+    dispatch({ type: "FAIL", error: msg, cold: false });
+  } catch (e) {
+    dispatch({ type: "FAIL", error: e.name === "TimeoutError" ? "Front door demorou demais." : "Front door fora do ar.", cold: true });
+  } finally {
+    $("look-warm").disabled = false;
+  }
 }
 
 async function explain() {
@@ -419,9 +472,17 @@ async function startLookCam() {
   dispatch({ type: "CAMERA", cam: "starting" });
   try {
     const stream = await camera.get();
-    if (look.cam !== "starting") return;
+    if (look.cam !== "starting" || document.body.dataset.mode !== "look") {
+      if (!video.srcObject) camera.release();
+      return;
+    }
     lookcam.srcObject = stream;
     await lookcam.play();
+    if (look.cam !== "starting" || document.body.dataset.mode !== "look") {
+      lookcam.srcObject = null;
+      if (!video.srcObject) camera.release();
+      return;
+    }
     dispatch({ type: "CAMERA", cam: "on" });
   } catch (e) {
     if (look.cam === "starting") dispatch({ type: "CAMERA", cam: "failed" });
@@ -444,7 +505,7 @@ function snap(slot) {
   if (!img) return dispatch({ type: "SLOT_FAIL", slot, note: "A câmera ainda não mandou imagem." });
   if (dispatch({ type: "SNAP", slot, img, src: "camera" })) {
     replay($("flash"), "go");
-    replay(slotEls[slot], "developing");
+    replay(slotEls[slot].el, "developing");
   }
 }
 
@@ -454,7 +515,7 @@ async function upload(slot, file) {
     const bmp = await createImageBitmap(file);
     const img = toJpeg(bmp, bmp.width, bmp.height);
     bmp.close();
-    if (dispatch({ type: "SNAP", slot, img, src: "file" })) replay(slotEls[slot], "developing");
+    if (dispatch({ type: "SNAP", slot, img, src: "file" })) replay(slotEls[slot].el, "developing");
   } catch (e) {
     dispatch({ type: "SLOT_FAIL", slot, note: "Esse arquivo não é uma imagem." });
   }
@@ -472,15 +533,22 @@ function thinkingClock() {
   }, 100);
 }
 
+let countUpRafs = [];
+function stopCountUp() {
+  countUpRafs.forEach((id) => cancelAnimationFrame(id));
+  countUpRafs = [];
+}
+
 function countUp(el, to, delay) {
   const t0 = performance.now() + delay;
   const step = (t) => {
+    if (look.phase !== "revealed") return;
     const k = Math.min(1, Math.max(0, (t - t0) / 1200));
     el.textContent = Math.round(to * (1 - Math.pow(1 - k, 3)));
-    if (k < 1) requestAnimationFrame(step);
+    if (k < 1) countUpRafs.push(requestAnimationFrame(step));
   };
   el.textContent = "0";
-  requestAnimationFrame(step);
+  countUpRafs.push(requestAnimationFrame(step));
 }
 
 const slotEls = LETTERS.map((letter, i) => {
@@ -512,12 +580,24 @@ const slotEls = LETTERS.map((letter, i) => {
       <p class="facts"></p>
       <p class="note" role="alert"></p>
     </div>`;
-  el.querySelector(".snap").addEventListener("click", () => snap(i));
-  el.querySelector(".clear").addEventListener("click", () => dispatch({ type: "CLEAR", slot: i }));
+  const snapBtn = el.querySelector(".snap");
+  const clearBtn = el.querySelector(".clear");
   const input = el.querySelector("input");
+  snapBtn.addEventListener("click", () => snap(i));
+  clearBtn.addEventListener("click", () => dispatch({ type: "CLEAR", slot: i }));
   input.addEventListener("change", () => { upload(i, input.files[0]); input.value = ""; });
   $("slots").append(el);
-  return el;
+  return {
+    el,
+    img: el.querySelector("img"),
+    note: el.querySelector(".note"),
+    snap: snapBtn,
+    clear: clearBtn,
+    input,
+    up: el.querySelector(".up"),
+    facts: el.querySelector(".facts"),
+    fitnum: el.querySelector(".fitnum"),
+  };
 });
 
 const chipEls = OCCASIONS.map((text, i) => {
@@ -567,19 +647,22 @@ function renderLook(prev) {
   $("decide").textContent = busy ? "PENSANDO…" : "DECIDIR";
   $("hint").textContent = hintFor(m);
   $("hint").dataset.tone = m.phase === "failed" ? "error" : "";
+  $("look-warm").hidden = !(m.phase === "failed" && m.cold);
 
-  slotEls.forEach((el, i) => {
+  if (m.phase !== "revealed") stopCountUp();
+
+  slotEls.forEach((slot, i) => {
+    const { el, img, note, snap: snapBtn, clear, input, up, facts, fitnum } = slot;
     const s = m.slots[i];
     el.dataset.state = s.img ? "filled" : "empty";
     el.dataset.src = s.src;
-    const img = el.querySelector("img");
     if (s.img && img.getAttribute("src") !== s.img) img.src = s.img;
     if (!s.img) img.removeAttribute("src");
-    el.querySelector(".note").textContent = s.note;
-    el.querySelector(".snap").disabled = busy || m.cam !== "on";
-    el.querySelector(".clear").disabled = busy;
-    el.querySelector("input").disabled = busy;
-    el.querySelector(".up").classList.toggle("disabled", busy);
+    note.textContent = s.note;
+    snapBtn.disabled = busy || m.cam !== "on";
+    clear.disabled = busy;
+    input.disabled = busy;
+    up.classList.toggle("disabled", busy);
 
     const k = choice ? m.sent.indexOf(i) : -1;
     const scored = k >= 0 ? choice.looks[k] : null;
@@ -590,9 +673,9 @@ function renderLook(prev) {
     el.style.setProperty("--fit", scored ? scored.fit : 0);
     el.style.setProperty("--order", Math.max(k, 0));
     const f = scored && m.facts ? m.facts[k] : {};
-    el.querySelector(".facts").textContent = [FORMALITY[f.formality], PALETTE[f.palette] && `paleta ${PALETTE[f.palette]}`]
+    facts.textContent = [FORMALITY[f.formality], PALETTE[f.palette] && `paleta ${PALETTE[f.palette]}`]
       .filter(Boolean).join(" · ");
-    if (!scored) el.querySelector(".fitnum").textContent = "0";
+    if (!scored) fitnum.textContent = "0";
   });
 
   $("verdict").hidden = !choice;
@@ -622,10 +705,17 @@ function renderLook(prev) {
 
   renderEngine(m);
 
+  if (m.phase === "revealed") {
+    section.style.setProperty("--occasion-h", `${$("stage-occasion").offsetHeight}px`);
+  } else {
+    section.style.removeProperty("--occasion-h");
+  }
+
   if (choice && prev.phase !== "revealed") {
-    slotEls.forEach((el, i) => {
+    stopCountUp();
+    slotEls.forEach(({ fitnum }, i) => {
       const k = m.sent.indexOf(i);
-      if (k >= 0) countUp(el.querySelector(".fitnum"), choice.looks[k].fit, 400 + 350 * k);
+      if (k >= 0) countUp(fitnum, choice.looks[k].fit, 400 + 350 * k);
     });
   }
 }
@@ -676,6 +766,9 @@ function setMode() {
 
 $("start").addEventListener("click", () => go("starting"));
 $("warm").addEventListener("click", warm);
+$("look-warm").addEventListener("click", warmFromLook);
+$("key-form").addEventListener("submit", (e) => { e.preventDefault(); $("key-dialog").close("ok"); });
+$("key-cancel").addEventListener("click", () => $("key-dialog").close(""));
 $("retry").addEventListener("click", () => go(video.srcObject ? "starting" : "off"));
 $("resume").addEventListener("click", () => go("starting"));
 $("stop").addEventListener("click", () => go("off"));
@@ -691,8 +784,11 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("hashchange", setMode);
 
+if (CFG) {
+  go("off");
+} else {
+  go("error", "config.js não encontrado");
+  look = { ...look, phase: "failed", error: "config.js não encontrado." };
+}
 renderLook(look);
-requestAnimationFrame(tick);
-if (CFG) go("off");
-else go("error", "config.js não encontrado");
 setMode();

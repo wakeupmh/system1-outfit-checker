@@ -17,7 +17,7 @@ Every component builds against this file. Change it here first.
 
 `decider/questions.py` holds the question set and the display calibration. Nothing else defines questions.
 
-- `outfit`: `score` question, 5 levels, lowest first (the current `LEVELS` in `server.py`).
+- `outfit`: `score` question, 5 levels, lowest first (`LEVELS` in `decider/questions.py`).
 - `person`: `noul`, "Is a person with their clothes visible?"
 - `formality`: `choice` over `athleisure`, `casual`, `smart_casual`, `formal`, `party`.
 - `palette`: `choice` over `neutral`, `monochrome`, `earthy`, `pastel`, `bold`.
@@ -57,7 +57,7 @@ Env:
 | Var | Default | Meaning |
 |---|---|---|
 | `DECIDER_MODEL` | `StrandsAgents/strands-decider-E2B-gemma4-v2-2611` | Hugging Face id |
-| `DECIDER_DEVICE` | `cuda` if available, else `cpu` | |
+| `DECIDER_DEVICE` | `cuda` if available, else `mps` if available, else `cpu` | |
 | `DECIDER_MOCK` | unset | `1` returns a deterministic fake Verdict without loading a model |
 
 The container downloads the weights from Hugging Face at startup.
@@ -94,10 +94,11 @@ Cloud Run service, port from `$PORT` (default 8080). Its image is built on Cloud
 service account, `<name>-cloudbuild`, because a new project's default one has no role (`docs/unknowns.md`,
 G14).
 
-- `POST /style` with body `{"verdict": <Verdict>}` returns `{"advice": "<2 to 4 short sentences>"}`.
+- `POST /style` with body `{"verdict": <Verdict>}` returns `{"advice": "<2 to 4 short sentences in pt-BR>"}`.
 - The agent sees the verdict's score, level, and facts only. Never an image.
-- For a Choice, the dress code and palette go in in Portuguese (`esporte fino`, `neutra`), the way the page
-  shows them. Given the identifiers, the model quoted `smart_casual` back on screen.
+- Both Verdict and Choice prompts and fallback replies are in Brazilian Portuguese (`docs/unknowns.md`, G17).
+  The dress code and palette go in in Portuguese (`esporte fino`, `neutra`), the way the page shows them.
+  Given the identifiers, the model quoted `smart_casual` back on screen.
 - `GET /health` returns 200, and so does `GET /healthz`. The page and `make warm` call `/health`, because on
   Cloud Run Google's front end answers `/healthz` itself and the container never sees it (`docs/unknowns.md`,
   G15).
@@ -210,7 +211,9 @@ The four fact questions of a Verdict, answered for each photo in one request, wi
 - Front door: `POST /choose` and `POST /facts`, demo key, same bodies, and 503 cold or warming as for
   `/score`.
 - Stylist: `POST /style` also accepts `{"choice": <Choice>}` and returns `{"advice": ...}`: 2 to 4 short
-  sentences in Brazilian Portuguese saying why the pick suits the occasion. Each look's `facts` are optional:
+  sentences in Brazilian Portuguese saying why the pick suits the occasion, referring to looks by letter
+  (`Look A`, `Look B`, `Look C`; `docs/unknowns.md`, G18). When every look's `fit < 25` (`NONE_FIT_MAX`),
+  it notes that none suits the occasion and suggests what to wear instead. Each look's `facts` are optional:
   with them the agent explains from the fits and the facts, without them from the fits and the margin alone,
   and never from an image. `{"verdict": ...}` keeps working. A late or refused call returns the fallback
   reply described under Stylist.
@@ -221,9 +224,13 @@ The four fact questions of a Verdict, answered for each photo in one request, wi
 
 Two modes on one page: **Termômetro** (the live meter, unchanged state machine) and **Escolher o look**.
 In Escolher o look, each of 2 or 3 slots takes a webcam snapshot or a file upload, the occasion comes
-from preset chips or free text, and "Decidir" posts to `/choose`. The result reveals each look's fit
-bar, marks the pick, and shows the margin. When `confident` is false the page says it is a tie and offers
-the stylist as tie-breaker. "Por quê?" and "Pedir desempate ao estilista" first post the same photos to
-`/facts`, show each look's dress code and palette under its card, then post the Choice with those facts to
-the stylist. The page gives the stylist 25 s and then says it is out of reach, so it never waits forever.
+from preset chips or free text, and "Decidir" calls `wakeStylist()` (`GET /health` on the stylist so Cloud Run
+warms while the decider works) and posts to `/choose`. The result reveals each look's fit bar, marks the pick
+(`VITÓRIA DO A/B/C`), and shows the margin. When every look has `fit < 25` (`NONE_FIT_MAX`), the page shows
+`NENHUM COMBINA` and offers "Pedir sugestão ao estilista". Otherwise, when `confident` is false it shows
+`EMPATE TÉCNICO` and offers "Pedir desempate ao estilista". Ten seconds after reveal (`FACTS_PREFETCH_MS`),
+if the same decision is still on screen, the page prefetches `/facts` in the background. Clicking "Por quê?",
+"Pedir desempate ao estilista", or "Pedir sugestão ao estilista" waits for `/facts` if not already prefetched,
+shows each look's dress code and palette under its card, and posts the Choice with those facts to the stylist.
+The page gives the stylist 25 s and then says it is out of reach, so it never waits forever.
 The UI text is Brazilian Portuguese.
