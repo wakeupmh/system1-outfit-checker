@@ -111,6 +111,10 @@ Already checked without an account (C12 and C13 in `docs/unknowns.md`): the GPU 
 `decider/` and serves every route, and the front door zip runs in the Lambda runtime (`dev/lambda_check.py`, in
 CI). What is left to learn here is AWS and Google themselves: quota, IAM, scale from zero, Firebase.
 
+Deployed without the GPU on 2026-11-28, from the laptop: hosting, the front door, the stylist on Cloud Run and
+the page are up, and `make status` says `cold` (G13 to G16 in `docs/unknowns.md`). The hosting URL is in
+`terraform -chdir=infra output hosting_url`. Still to learn with the GPU: M3, M4, C3 and the scale-in.
+
 ```bash
 cp infra/terraform.tfvars.example infra/terraform.tfvars   # gcp_project, gemini_api_key
 make plan
@@ -130,11 +134,13 @@ Likely failures and where to look:
 |---|---|---|
 | Endpoint stuck creating, or a capacity or quota error | GPU quota 0 or region without g6 | Quota request; try `us-west-2` |
 | Inference component fails health check | Weights download over 900 s, or out of host memory | CloudWatch logs under `/aws/sagemaker/`; raise `decider_memory_mb` or use `ml.g5.xlarge` |
-| Page gets 403 from the front door | Function URL permissions | Both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` must exist (`infra/frontdoor.tf`) |
+| Page gets 403 from the front door | Function URL permissions | Lambda adds both for a public URL and Terraform one more (`infra/frontdoor.tf`, C8) |
+| `make up` stops at `google_project_service` with a 403 | A new project has no Cloud Resource Manager API | Terraform turns it on first (G13); by hand, `gcloud services enable cloudresourcemanager.googleapis.com` |
+| `make warm` says `stylist ... 404`, or the stylist never wakes | Google's front end answers `/healthz` on Cloud Run itself | The stylist serves `/health`, and the page and `make warm` call it (G15) |
 | `gcloud` or `pip` hangs | IPv6 route that reaches nothing | `docs/deploy.md`, "When every Google request hangs" (G9) |
 | `google_firebase_project` fails | Firebase terms not accepted | `docs/deploy.md`, "When Firebase does not work from Terraform" |
 | Stylist 500s | Vertex mode instead of API key | `GOOGLE_GENAI_USE_ENTERPRISE=0` on the Cloud Run service |
-| Cloud Build cannot push | Default build service account lacks Artifact Registry rights | Grant it, then rerun `make up` |
+| Cloud Build cannot read the source or push | The project's default service account has no role in a new project | Terraform's `outfit-cloudbuild` builds (G14); rerun `make up` |
 
 ### 5. Deploys from GitHub (optional before the talk)
 
