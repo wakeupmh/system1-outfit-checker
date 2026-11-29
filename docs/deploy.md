@@ -38,9 +38,14 @@ where each cloud's credentials go.
 4. **A Gemini API key** from [AI Studio](https://aistudio.google.com/apikey). Create it in a project with no
    billing account, to stay on the free tier (`docs/unknowns.md`, G10). It does not have to be `gcp_project`.
 5. **Firebase CLI**, logged in: `npm install -g firebase-tools && firebase login`.
-6. **Docker** with `buildx`. The decider image is built for `linux/amd64`, so on Apple Silicon the build
-   runs under emulation and is slow.
-7. **Terraform 1.9 or later**, the AWS CLI, `gcloud` and `curl`.
+6. **Docker**, or Podman behind a `docker` wrapper. The decider image is built for `linux/amd64`, so on Apple
+   Silicon the build runs under emulation and is slow. Homebrew 7's core list has no `podman-docker`, so
+   write the wrapper yourself: a file named `docker` on the `PATH` with `#!/bin/sh` and `exec podman "$@"`.
+   With Podman 5.6 on an M4 it ran an `amd64` container, which reported `x86_64`, and took
+   `login --password-stdin`.
+7. **Terraform 1.9 or later**, the AWS CLI, `gcloud` and `curl`. With Homebrew on Apple Silicon:
+   `brew install hashicorp/tap/terraform` (the core list has no `terraform` either) and
+   `brew install --cask gcloud-cli`.
 
 ## Configure
 
@@ -153,6 +158,20 @@ These items from `docs/unknowns.md` need a real account. Record the results ther
 - [ ] **Scale in.** How long an idle copy lives before `make status` says `cold`.
 - [ ] **C8 function URL.** A browser call from the hosting URL succeeds, so both Lambda permissions are in
       place.
+
+## When every Google request hangs
+
+On a network whose IPv6 route reaches nothing, `gcloud` and `pip` try the IPv6 addresses first and wait out
+the whole timeout on each, while browsers and `curl` fall back to IPv4 by themselves. The `gcloud-cli` cask
+then sits at its installer script, and `gcloud info --run-diagnostics` at "Checking network connection". The
+fix is to keep IPv6 on the Mac link-local, which needs no admin password:
+
+```bash
+networksetup -setv6LinkLocal Wi-Fi          # undo with networksetup -setv6automatic Wi-Fi
+```
+
+The setting belongs to the Wi-Fi service, not to one network, so it should hold at the venue too. What was
+seen is in `docs/unknowns.md`, G9.
 
 ## When Firebase does not work from Terraform
 

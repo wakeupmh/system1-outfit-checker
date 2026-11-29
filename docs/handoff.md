@@ -100,7 +100,8 @@ Calibrate: real photos scored about one level below stock ones. Set `LEVEL_LO`/`
 The AWS side was checked on 2026-11-28. The quota is 1 in `us-east-1` (C4), and a dedicated IAM user reaches
 the presenter's personal account under the `personal` profile, so every command runs with `AWS_PROFILE=personal`
 (C11). That account also runs other work, and its Lambda concurrency limit is 10, so
-`infra/terraform.tfvars` needs `frontdoor_concurrency = -1` (C14, C15). The Google side is still open.
+`infra/terraform.tfvars` needs `frontdoor_concurrency = -1` (C14, C15). The Google side is still open: `gcloud`
+and the Firebase CLI are on the Mac (G12), but neither is logged in, and logins are the presenter's.
 
 ### 4. First deploy from the laptop
 
@@ -130,6 +131,7 @@ Likely failures and where to look:
 | Endpoint stuck creating, or a capacity or quota error | GPU quota 0 or region without g6 | Quota request; try `us-west-2` |
 | Inference component fails health check | Weights download over 900 s, or out of host memory | CloudWatch logs under `/aws/sagemaker/`; raise `decider_memory_mb` or use `ml.g5.xlarge` |
 | Page gets 403 from the front door | Function URL permissions | Both `lambda:InvokeFunctionUrl` and `lambda:InvokeFunction` must exist (`infra/frontdoor.tf`) |
+| `gcloud` or `pip` hangs | IPv6 route that reaches nothing | `docs/deploy.md`, "When every Google request hangs" (G9) |
 | `google_firebase_project` fails | Firebase terms not accepted | `docs/deploy.md`, "When Firebase does not work from Terraform" |
 | Stylist 500s | Vertex mode instead of API key | `GOOGLE_GENAI_USE_ENTERPRISE=0` on the Cloud Run service |
 | Cloud Build cannot push | Default build service account lacks Artifact Registry rights | Grant it, then rerun `make up` |
