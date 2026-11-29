@@ -68,9 +68,9 @@ variable "instance_type" {
 }
 
 variable "decider_memory_mb" {
-  description = "Host RAM reserved for one decider copy. ml.g6.xlarge has 16 GiB."
+  description = "Memory SageMaker reserves for one decider copy when it places it. A reservation, not a cap on the container: the pool it comes from is far smaller than the instance, and a 16 GiB one refused 4096 (docs/unknowns.md, C17)."
   type        = number
-  default     = 8192
+  default     = 128
 }
 
 variable "frontdoor_concurrency" {

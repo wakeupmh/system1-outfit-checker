@@ -17,11 +17,11 @@ live, and a Gemini stylist explains the pick. Done means all three are true:
 
 | Part | Where | State |
 |---|---|---|
-| Decider: Strands Decider E2B v2 (Gemma 4), `score` and `choose` | `decider/` | Done. Real model verified on Linux CPU and on the Mac's GPU (M12). Its image is in ECR, built on CodeBuild (C16). Not run on SageMaker yet |
-| Front door Lambda: `/score`, `/choose`, `/status`, `/warm`, `/sleep` | `frontdoor/` | Done, unit tested, and in AWS since 2026-11-28: `cold` with the GPU off, keys and CORS checked from the hosted page (C8) |
+| Decider: Strands Decider E2B v2 (Gemma 4), `score` and `choose` | `decider/` | Done. Verified on Linux CPU, Mac MPS (M12), and SageMaker `ml.g6.xlarge` L4 (M3, M4, C3, C17): 257 ms `/score`, 0.5 s model time for 3-look `/choose` |
+| Front door Lambda: `/score`, `/choose`, `/status`, `/warm`, `/sleep` | `frontdoor/` | Done, unit tested, and wired to SageMaker in AWS since 2026-11-29 (`REHEARSAL OK` against hosted page, Goal 2 done; asleep and `cold` when idle) |
 | Stylist: ADK + Gemini, explains a Choice in pt-BR | `stylist/` | Run with a real key on 2026-11-28: `gemini-3.5-flash-lite` answers in about 1 s; when a model gives nothing in 10 s the stylist asks `gemini-3.1-flash-lite`, and past 20 s it answers with the numbers. On Cloud Run since 2026-11-28: 10.6 s from zero, 1.1 s warm (G16) |
-| Page: Escolher o look and Termômetro, neobrutalist | `web/` | Done. Browser e2e passes |
-| Terraform for both clouds, Makefile | `infra/`, `Makefile` | Applied from the laptop on 2026-11-28 without the GPU, and `make up` runs there. The GPU part is not applied yet |
+| Page: Escolher o look and Termômetro, neobrutalist | `web/` | Done. Browser e2e and deployed `dev/rehearse.js` pass |
+| Terraform for both clouds, Makefile | `infra/`, `Makefile` | Applied end-to-end (including GPU endpoint, inference component with `decider_memory_mb = 128`, auto-scaling, Cloud Run, Firebase hosting) on 2026-11-29 |
 | GitHub Actions: CI on PRs, deploy on merge | `.github/workflows/` | CI green. Deploy gated by `DEPLOY_ENABLED` |
 | Keyless CI credentials bootstrap | `infra/bootstrap/` | Validated. Never applied |
 | Measurements and open questions | `docs/unknowns.md` | Up to date |

@@ -162,14 +162,10 @@ Every model result so far comes from curated photos. Check webcam frames of you 
 
 These items from `docs/unknowns.md` need a real account. Record the results there.
 
-- [ ] **C4 quota.** The quota check above returns at least 1 before `make up`.
-- [ ] **M3 GPU fit.** The inference component reaches `InService` and `make status` says `live`. If
-      SageMaker reports a memory or GPU error, check the CloudWatch log groups under `/aws/sagemaker/` for the endpoint and inference component.
-      `decider_memory_mb` (8192) reserves host RAM for placement; the weights go to the L4's 24 GB. If the
-      container is killed for host memory, raise it toward the 16 GB host, or use `ml.g5.xlarge`.
-- [ ] **M4 latency.** The `ms` field of `/score` replies on the GPU, and the time the page sees per frame.
-- [ ] **C3 scale from zero.** Time from `make warm` at zero copies to `live`. Also check that a `/score`
-      call while cold leaves `make status` at `cold`.
+- [x] **C4 quota.** Verified on 2026-11-28: quota is 1 in `us-east-1` (`ml.g6.xlarge`).
+- [x] **M3 GPU fit.** Verified on 2026-11-29: `outfit-decider` reached `InService` in 6 min 8 s with `decider_memory_mb = 128` (C17 — placement reservation, not a container memory cap; 8192/4096/1024 MB were refused by SageMaker). Container loaded weights onto CUDA in 57 s and `make status` answered `live`.
+- [x] **M4 latency.** Verified on 2026-11-29: `/score` 257–267 ms server-side (819 ms first call), 1.5–1.6 s round-trip; 3-look `/choose` 0.5 s model time, 1.9–2.4 s in Chromium against the hosted page (`REHEARSAL OK`).
+- [x] **C3 scale from zero.** Verified on 2026-11-29: `make sleep` reached `cold` in 20 s; cold `/score` returned `503 {"state": "cold"}` and left `make status` at `cold`; `make warm` from 0 copies reached `live` in 194 s (3 min 14 s; budget 6–8 min from 0 instances).
 - [ ] **Scale in.** How long an idle copy lives before `make status` says `cold`.
 - [x] **C8 function URL.** Verified on 2026-11-28 from the hosted page in Chromium: `GET /status` 200 and
       `POST /choose` 503 `cold`, with the GPU off. Lambda adds both public statements itself (C8).
