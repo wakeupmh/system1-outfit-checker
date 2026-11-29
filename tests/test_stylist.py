@@ -59,9 +59,9 @@ def test_the_agent_sees_only_the_verdict_facts_as_text():
     parts = [p for c in llm.seen for p in c.parts]
     assert parts and all(p.text and not p.inline_data for p in parts)
     text = " ".join(p.text for p in parts)
-    for fact in ("72/100", "2.44", "97%", "smart_casual", "neutral", "91%"):
+    for fact in ("72/100", "2.44", "97%", "esporte fino", "neutra", "91%"):
         assert fact in text
-    assert "base64" not in text and "143.2" not in text
+    assert "smart_casual" not in text and "base64" not in text and "143.2" not in text
 
 
 # What /choose returns: fits only. The page adds each look's facts from /facts before it asks for advice.
@@ -97,11 +97,12 @@ def test_the_agent_sees_only_the_choice_facts_as_text():
     parts = [p for c in llm.seen for p in c.parts]
     assert parts and all(p.text and not p.inline_data for p in parts)
     text = " ".join(p.text for p in parts)
-    for fact in ("jantar romântico", "look 2 de 2", "0.88", "18/100", "73/100", "95%", "12%"):
+    for fact in ("jantar romântico", "look B entre 2 looks", "Look A:", "Look B:", "0.88", "18/100", "73/100", "95%", "12%"):
         assert fact in text
     # The labels go in in Portuguese: given "smart_casual", the model quoted it back on screen.
     assert "Traje: esportivo. Paleta: neutra." in text and "Traje: casual. Paleta: pastel." in text
     assert "athleisure" not in text and "smart_casual" not in text
+    assert "look 2" not in text and "Look 2" not in text
     assert "base64" not in text and "2512" not in text
 
 
@@ -111,7 +112,7 @@ def test_a_choice_without_facts_is_explained_from_the_fits_and_the_margin_alone(
     llm.seen = []
     assert client(llm).post("/style", json={"choice": CHOICE}).json() == {"advice": "ok"}
     text = " ".join(p.text for c in llm.seen for p in c.parts)
-    for fact in ("jantar romântico", "look 2 de 2", "0.88", "18/100", "73/100"):
+    for fact in ("jantar romântico", "look B entre 2 looks", "Look A:", "Look B:", "0.88", "18/100", "73/100"):
         assert fact in text
     assert "Traje" not in text and "Paleta" not in text and "Pessoa visível" not in text
 
