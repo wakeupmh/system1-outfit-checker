@@ -157,3 +157,98 @@ resource "aws_appautoscaling_policy" "decider_scale_in" {
     }
   }
 }
+
+# Builds the decider image on AWS, for a laptop without the disk for one. The base image is 4.45 GB to download
+# and 12.9 GB once unpacked, and Podman keeps both until the push. make decider-image-cloud starts a build of
+# the current commit under the tag that make up computes from the same files.
+resource "aws_iam_role" "decider_builder" {
+  name = "${var.name}-decider-builder"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "codebuild.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "decider_builder" {
+  name = "${var.name}-decider-builder"
+  role = aws_iam_role.decider_builder.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect   = "Allow"
+        Action   = ["ecr:GetAuthorizationToken"]
+        Resource = "*"
+      },
+      {
+        Effect = "Allow"
+        Action = [
+          "ecr:BatchCheckLayerAvailability",
+          "ecr:BatchGetImage",
+          "ecr:CompleteLayerUpload",
+          "ecr:GetDownloadUrlForLayer",
+          "ecr:InitiateLayerUpload",
+          "ecr:PutImage",
+          "ecr:UploadLayerPart",
+        ]
+        Resource = aws_ecr_repository.decider.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+        Resource = "${aws_cloudwatch_log_group.decider_builder.arn}:*"
+      },
+    ]
+  })
+}
+
+resource "aws_cloudwatch_log_group" "decider_builder" {
+  name              = "/aws/codebuild/${var.name}-decider-builder"
+  retention_in_days = var.log_retention_days
+}
+
+resource "aws_codebuild_project" "decider_builder" {
+  name          = "${var.name}-decider-builder"
+  service_role  = aws_iam_role.decider_builder.arn
+  build_timeout = 60
+
+  artifacts {
+    type = "NO_ARTIFACTS"
+  }
+
+  source {
+    type      = "NO_SOURCE"
+    buildspec = file("${path.module}/decider-buildspec.yml")
+  }
+
+  environment {
+    compute_type    = "BUILD_GENERAL1_MEDIUM"
+    image           = "aws/codebuild/amazonlinux2-x86_64-standard:5.0"
+    type            = "LINUX_CONTAINER"
+    privileged_mode = true
+
+    environment_variable {
+      name  = "REPO_URL"
+      value = aws_ecr_repository.decider.repository_url
+    }
+    environment_variable {
+      name  = "SOURCE_URL"
+      value = var.repo_url
+    }
+  }
+
+  logs_config {
+    cloudwatch_logs {
+      group_name  = aws_cloudwatch_log_group.decider_builder.name
+      stream_name = "build"
+    }
+  }
+
+  depends_on = [aws_iam_role_policy.decider_builder]
+}

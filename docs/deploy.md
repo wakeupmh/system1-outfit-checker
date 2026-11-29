@@ -47,7 +47,8 @@ where each cloud's credentials go.
    Silicon the build runs under emulation and is slow. Homebrew 7's core list has no `podman-docker`, so
    write the wrapper yourself: a file named `docker` on the `PATH` with `#!/bin/sh` and `exec podman "$@"`.
    With Podman 5.6 on an M4 it ran an `amd64` container, which reported `x86_64`, and took
-   `login --password-stdin`.
+   `login --password-stdin`. Or skip all of it: `make decider-image-cloud` builds the decider image on
+   CodeBuild, for a laptop without the 18 GB the image takes on disk (`docs/unknowns.md`, C16).
 7. **Terraform 1.9 or later**, the AWS CLI, `gcloud` and `curl`. With Homebrew on Apple Silicon:
    `brew install hashicorp/tap/terraform` (the core list has no `terraform` either) and
    `brew install --cask gcloud-cli`.
@@ -79,6 +80,7 @@ To build the decider on another base image, run `make up DECIDER_BASE=<image>`.
 | Command | Does |
 |---|---|
 | `make up` | Creates the image repos, pushes the decider to ECR, builds the stylist with Cloud Build, applies everything, writes `web/config.js` and deploys the page. Safe to rerun: unchanged images are not rebuilt |
+| `make decider-image-cloud` | Builds the decider image for the commit the tree is on, on CodeBuild, and pushes it to ECR under the tag `make up` looks for. Six and a half minutes. `decider/` has to be committed and pushed |
 | `make warm` | Sets the decider to one copy with the admin key. Returns 202 `{"state": "warming"}` |
 | `make status` | Prints `cold`, `warming` or `live` |
 | `make sleep` | Sets the decider to zero copies. The GPU instance goes away |
@@ -131,12 +133,13 @@ until the copy scales in or you run `make sleep`.
 | `ml.g6.xlarge` while a copy runs | $1.1267 per hour in `us-east-1` and `us-west-2` (AWS price list, see `docs/unknowns.md` C5) |
 | GPU at zero copies | nothing |
 | Lambda, Cloud Run, Firebase Hosting | nothing at idle, free tiers at demo traffic |
+| CodeBuild, when `make decider-image-cloud` runs | about $0.07 a build: six and a half minutes at $0.01 a minute at `BUILD_GENERAL1_MEDIUM`, a list price not checked in this session. Nothing at idle |
 | Gemini | free tier with a key from a project that has no billing account: 15 requests a minute per model, and inputs may be used by Google, so the stylist only sees text. A key from the project the billing account is linked to is on prepaid credits (`docs/unknowns.md`, G7, G10) |
 
 What still bills at idle, at list prices not checked in this session:
 
-- ECR storage, about $0.10 per GB-month. The CUDA decider image is several GB and the repo keeps the
-  last 3 images.
+- ECR storage, about $0.10 per GB-month. The decider image is 4.52 GB compressed, and the repo keeps the
+  last 3 tags.
 - Artifact Registry storage past the free 0.5 GB, about $0.10 per GB-month.
 - Secret Manager, $0.06 per secret version per month past the free 6.
 - CloudWatch log storage, kept 7 days. Application Auto Scaling's own scale-in alarms are free.

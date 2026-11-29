@@ -107,3 +107,9 @@ variable "log_retention_days" {
   type    = number
   default = 7
 }
+
+variable "repo_url" {
+  description = "Where CodeBuild fetches the commit for make decider-image-cloud. Public, so no credential."
+  type        = string
+  default     = "https://github.com/wakeupmh/system1-outfit-checker.git"
+}
