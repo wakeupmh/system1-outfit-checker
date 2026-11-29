@@ -17,12 +17,12 @@ from google.genai import types
 from pydantic import BaseModel, Field, model_validator
 
 INSTRUCTION = (
-    "You are a friendly personal stylist. You get facts a vision model measured about someone's "
-    "outfit from a webcam frame: a 0-100 style score, the raw level on a 0-4 scale, the probability "
-    "that a person is visible, the dress code, the colour palette, and the probability that shoes "
-    "are visible. Reply with 2 to 4 short sentences of concrete, kind advice about the clothes only. "
-    "Never comment on the person's body, face or looks. If no person is likely visible, ask them to "
-    "step back so the outfit is in view."
+    "Você é um personal stylist simpático. Você recebe fatos que um modelo de visão mediu sobre o look "
+    "de alguém na webcam: uma nota de estilo de 0 a 100, o nível bruto numa escala de 0 a 4, a chance "
+    "de haver uma pessoa visível, o traje, a paleta de cores e a chance de os sapatos estarem visíveis. "
+    "Responda em português do Brasil com 2 a 4 frases curtas de conselho concreto e gentil só sobre as "
+    "roupas. Nunca comente sobre o corpo, o rosto ou a aparência da pessoa. Se provavelmente não houver "
+    "uma pessoa visível, peça para a pessoa dar um passo para trás para o look aparecer."
 )
 
 CHOICE_INSTRUCTION = (
@@ -31,14 +31,15 @@ CHOICE_INSTRUCTION = (
     "adequação de 0 a 100 de cada look, o traje, a paleta de cores, a chance de haver uma pessoa e "
     "sapatos visíveis, qual look venceu e se a decisão foi confiante ou quase um empate. Responda em "
     "português do Brasil com 2 a 4 frases curtas explicando por que o look escolhido combina com a "
-    "ocasião, usando apenas esses fatos. Se foi quase um empate, diga isso e dê um critério para "
-    "desempatar. Fale só das roupas, nunca do corpo, rosto ou aparência da pessoa. Se o traje e a paleta "
-    "de um look não vierem na mensagem, explique só pela adequação e pela margem, sem inventar esses detalhes."
+    "ocasião, usando apenas esses fatos. Chame os looks pelas letras (look A, look B, look C). Se foi "
+    "quase um empate, diga isso e dê um critério para desempatar. Fale só das roupas, nunca do corpo, "
+    "rosto ou aparência da pessoa. Se o traje e a paleta de um look não vierem na mensagem, explique só "
+    "pela adequação e pela margem, sem inventar esses detalhes."
 )
 
 CANNED_ADVICE = (
-    "Nice base to build on. Add one accent piece, like a belt or a bold bag, to give the look a focus. "
-    "Shoes that echo a colour from your top will tie it together."
+    "Boa base para começar. Um acessório de destaque, como um cinto ou uma bolsa marcante, já dá foco ao visual. "
+    "Sapatos que conversem com a cor da parte de cima fecham o conjunto."
 )
 
 CANNED_CHOICE_ADVICE = (
@@ -110,9 +111,10 @@ class StyleRequest(BaseModel):
 def describe(verdict: Verdict) -> str:
     f = verdict.facts
     return (
-        f"Style score: {verdict.score}/100 (level {verdict.level:.2f} of 4).\n"
-        f"Person visible: {f.person:.0%}. Dress code: {f.formality}. Palette: {f.palette}. "
-        f"Shoes visible: {f.shoes:.0%}."
+        f"Nota de estilo: {verdict.score}/100 (nível {verdict.level:.2f} de 4).\n"
+        f"Pessoa visível: {f.person:.0%}. Traje: {FORMALITY_PT.get(f.formality, f.formality)}. "
+        f"Paleta: {PALETTE_PT.get(f.palette, f.palette)}. "
+        f"Sapatos visíveis: {f.shoes:.0%}."
     )
 
 
@@ -120,11 +122,11 @@ def describe_choice(choice: Choice) -> str:
     verdict = "confiante" if choice.confident else "quase um empate"
     lines = [
         f"Ocasião: {choice.occasion}",
-        f"Escolhido: look {choice.pick + 1} de {len(choice.looks)} "
+        f"Escolhido: look {LETTERS[choice.pick]} entre {len(choice.looks)} looks "
         f"(margem {choice.margin:.2f} sobre o segundo; decisão {verdict}).",
     ]
     for i, look in enumerate(choice.looks):
-        line = f"Look {i + 1}: adequação {look.fit}/100."
+        line = f"Look {LETTERS[i]}: adequação {look.fit}/100."
         if look.facts:
             f = look.facts
             # The labels in Portuguese: given the identifiers, the model quoted "smart_casual" in its reply.
