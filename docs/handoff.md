@@ -13,15 +13,15 @@ live, and a Gemini stylist explains the pick. Done means all three are true:
 2. The same rehearsal passes against the deployed page with `BASE=<hosting url>` (Plan A).
 3. The presenter's own looks give the pick they expect, and the meter uses most of its 0 to 100 range.
 
-## Where things are (main at 83db326)
+## Where things are (main at 271642d)
 
 | Part | Where | State |
 |---|---|---|
-| Decider: Strands Decider E2B v2 (Gemma 4), `score` and `choose` | `decider/` | Done. Real model verified on Linux CPU |
-| Front door Lambda: `/score`, `/choose`, `/status`, `/warm`, `/sleep` | `frontdoor/` | Done, unit tested. Never run in AWS |
-| Stylist: ADK + Gemini, explains a Choice in pt-BR | `stylist/` | Run with a real key on 2026-11-28: `gemini-3.5-flash-lite` answers in about 1 s; when a model gives nothing in 10 s the stylist asks `gemini-3.1-flash-lite`, and past 20 s it answers with the numbers. Never run on Cloud Run |
+| Decider: Strands Decider E2B v2 (Gemma 4), `score` and `choose` | `decider/` | Done. Real model verified on Linux CPU and on the Mac's GPU (M12). Its image is in ECR, built on CodeBuild (C16). Not run on SageMaker yet |
+| Front door Lambda: `/score`, `/choose`, `/status`, `/warm`, `/sleep` | `frontdoor/` | Done, unit tested, and in AWS since 2026-11-28: `cold` with the GPU off, keys and CORS checked from the hosted page (C8) |
+| Stylist: ADK + Gemini, explains a Choice in pt-BR | `stylist/` | Run with a real key on 2026-11-28: `gemini-3.5-flash-lite` answers in about 1 s; when a model gives nothing in 10 s the stylist asks `gemini-3.1-flash-lite`, and past 20 s it answers with the numbers. On Cloud Run since 2026-11-28: 10.6 s from zero, 1.1 s warm (G16) |
 | Page: Escolher o look and Termômetro, neobrutalist | `web/` | Done. Browser e2e passes |
-| Terraform for both clouds, Makefile | `infra/`, `Makefile` | Validated and planned offline. Never applied |
+| Terraform for both clouds, Makefile | `infra/`, `Makefile` | Applied from the laptop on 2026-11-28 without the GPU, and `make up` runs there. The GPU part is not applied yet |
 | GitHub Actions: CI on PRs, deploy on merge | `.github/workflows/` | CI green. Deploy gated by `DEPLOY_ENABLED` |
 | Keyless CI credentials bootstrap | `infra/bootstrap/` | Validated. Never applied |
 | Measurements and open questions | `docs/unknowns.md` | Up to date |
@@ -148,6 +148,7 @@ Likely failures and where to look:
 | `google_firebase_project` fails | Firebase terms not accepted | `docs/deploy.md`, "When Firebase does not work from Terraform" |
 | Stylist 500s | Vertex mode instead of API key | `GOOGLE_GENAI_USE_ENTERPRISE=0` on the Cloud Run service |
 | Cloud Build cannot read the source or push | The project's default service account has no role in a new project | Terraform's `outfit-cloudbuild` builds (G14); rerun `make up` |
+| The decider image will not fit on the laptop | 18 GB on disk for one 13 GB image | `make decider-image-cloud` builds it on CodeBuild (C16) |
 
 ### 5. Deploys from GitHub (optional before the talk)
 
