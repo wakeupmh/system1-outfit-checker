@@ -35,6 +35,11 @@ const CASES = [
     await page.click("#decide");
     await page.waitForSelector('#mode-look:is([data-phase="revealed"], [data-phase="failed"])', { timeout: 120000 });
     const secs = ((Date.now() - t) / 1000).toFixed(1);
+    if (await page.$('#mode-look[data-phase="failed"]')) {
+      failed = true;
+      console.log(`FAIL ${c.chip}: ${await page.textContent("#hint")} (${secs} s)`);
+      continue;
+    }
     const choice = await page.evaluate(() => {
       const el = document.getElementById("engine-json");
       return el && el.textContent ? JSON.parse(el.textContent) : null;

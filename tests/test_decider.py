@@ -190,3 +190,56 @@ def test_a_failed_load_keeps_ping_at_503():
         time.sleep(0.05)
         r = client.get("/ping")
     assert r.status_code == 503 and "no weights" in r.json()["error"]
+
+
+def test_gpu_lock_timeout_returns_503_busy():
+    entered = threading.Event()
+    release = threading.Event()
+
+    class SlowEngine(MockEngine):
+        def answer(self, image_b64: str) -> dict:
+            entered.set()
+            release.wait(2)
+            return super().answer(image_b64)
+
+    with TestClient(build_app(SlowEngine, lock_timeout_s=0.05)) as client:
+        wait_ready(client)
+        t = threading.Thread(target=lambda: client.post("/invocations", json={"image": jpeg()}))
+        t.start()
+        assert entered.wait(2)
+        busy = client.post("/invocations", json={"image": jpeg()})
+        release.set()
+        t.join(timeout=2)
+    assert busy.status_code == 503 and busy.json() == {"error": "busy"}
+
+
+def test_decode_image_guards_missing_comma_oversize_and_decompression_bomb(monkeypatch):
+    import decider.app as decider_app
+
+    with TestClient(build_app(MockEngine)) as client:
+        wait_ready(client)
+        assert client.post("/invocations", json={"image": "data:image/jpeg;base64"}).status_code == 400
+        monkeypatch.setattr(decider_app, "MAX_IMAGE_B64", 10)
+        assert client.post("/invocations", json={"image": jpeg()}).status_code == 400
+
+    monkeypatch.undo()
+
+    def raise_bomb(*_a, **_kw):
+        raise Image.DecompressionBombError("too many pixels")
+
+    monkeypatch.setattr(Image, "open", raise_bomb)
+    with TestClient(build_app(MockEngine)) as client:
+        wait_ready(client)
+        assert client.post("/invocations", json={"image": jpeg()}).status_code == 400
+
+
+def test_parse_invocation_validates_occasion_and_count_before_decoding(monkeypatch):
+    import decider.app as decider_app
+
+    calls = []
+    monkeypatch.setattr(decider_app, "decode_image", lambda v: calls.append(v) or v)
+    with pytest.raises(decider_app.BadRequest):
+        decider_app.parse_invocation({"occasion": "   ", "images": ["a", "b"]})
+    with pytest.raises(decider_app.BadRequest):
+        decider_app.parse_invocation({"occasion": "party", "images": ["a"]})
+    assert calls == []

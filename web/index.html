@@ -49,6 +49,7 @@
       <div class="act">
         <button id="decide" class="btn btn-decide" disabled>DECIDIR</button>
         <p class="hint" id="hint" role="status"></p>
+        <button id="look-warm" class="btn btn-yellow" hidden>Aquecer o modelo</button>
         <div class="verdict" id="verdict" hidden>
           <div class="margin" id="margin"></div>
           <div class="verdict-actions">
@@ -105,6 +106,17 @@
   </main>
 
   <footer class="privacy">As fotos são avaliadas e nunca guardadas. O estilista só vê os números, nunca a imagem.</footer>
+  <dialog class="key-dialog" id="key-dialog" aria-labelledby="key-dialog-title">
+    <form method="dialog" class="key-form" id="key-form">
+      <h2 class="kicker" id="key-dialog-title">Chave do apresentador</h2>
+      <p>Digite a chave pra ligar o modelo.</p>
+      <input id="key-input" class="occasion" type="password" autocomplete="current-password" placeholder="chave do apresentador" required>
+      <div class="key-actions">
+        <button type="button" class="btn" id="key-cancel">Cancelar</button>
+        <button type="submit" class="btn btn-yellow" id="key-submit">Aquecer o modelo</button>
+      </div>
+    </form>
+  </dialog>
   <canvas id="canvas" hidden></canvas>
   <script src="config.js"></script>
   <script src="app.js"></script>

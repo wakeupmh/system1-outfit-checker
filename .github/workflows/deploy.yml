@@ -80,12 +80,14 @@ jobs:
           role-duration-seconds: 7200
 
       - uses: google-github-actions/auth@v2
+        if: env.ACTION != 'sleep' && env.ACTION != 'status'
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SA }}
           create_credentials_file: true
 
       - uses: google-github-actions/setup-gcloud@v2
+        if: env.ACTION != 'sleep' && env.ACTION != 'status'
 
       - uses: hashicorp/setup-terraform@v3
         with:
@@ -106,8 +108,13 @@ jobs:
         run: make up
 
       - name: Put the GPU to sleep after deploying
-        if: env.ACTION == 'up' && vars.KEEP_WARM != 'true'
-        run: make sleep
+        if: always() && env.ACTION == 'up' && vars.KEEP_WARM != 'true'
+        run: |
+          if terraform -chdir=infra output -raw frontdoor_url >/dev/null 2>&1; then
+            make sleep
+          else
+            echo "Skipping make sleep: frontdoor_url output not available"
+          fi
 
       - name: make ${{ env.ACTION }}
         if: env.ACTION != 'up'

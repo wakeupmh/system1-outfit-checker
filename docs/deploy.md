@@ -49,7 +49,7 @@ where each cloud's credentials go.
    With Podman 5.6 on an M4 it ran an `amd64` container, which reported `x86_64`, and took
    `login --password-stdin`. Or skip all of it: `make decider-image-cloud` builds the decider image on
    CodeBuild, for a laptop without the 18 GB the image takes on disk (`docs/unknowns.md`, C16).
-7. **Terraform 1.9 or later**, the AWS CLI, `gcloud` and `curl`. With Homebrew on Apple Silicon:
+7. **Terraform 1.10 or later**, the AWS CLI, `gcloud` and `curl`. With Homebrew on Apple Silicon:
    `brew install hashicorp/tap/terraform` (the core list has no `terraform` either) and
    `brew install --cask gcloud-cli`.
 
@@ -70,8 +70,10 @@ gitignored.
 | `admin_key` | generated | Value of the `x-admin-key` header for `/warm` and `/sleep`. Never ships in the page. Read it with `terraform -chdir=infra output -raw admin_key` |
 | `enable_gpu` | `true` | `false` skips SageMaker. The front door then calls `decider_url` |
 | `instance_type` | `ml.g6.xlarge` | |
+| `decider_memory_mb` | `128` | SageMaker placement reservation in MB (not a container memory cap). Keep at `128`; `ml.g6.xlarge` refused `1024`–`8192` MB (`docs/unknowns.md`, C17) |
 | `frontdoor_concurrency` | `4` | Caps Lambda cost. Set `-1` if the account's concurrency limit is 10, which rejects any reservation |
 | `hosting_site_id` | `outfit-<random>` | Pin it to keep one URL across `down` and `up` |
+| `repo_url` | `https://github.com/wakeupmh/system1-outfit-checker.git` | Git repo URL CodeBuild clones for `make decider-image-cloud` |
 
 To build the decider on another base image, run `make up DECIDER_BASE=<image>`.
 

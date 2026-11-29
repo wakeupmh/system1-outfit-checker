@@ -80,14 +80,21 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   if (publicWarm !== "401") throw new Error(`/warm with only the public key returned ${publicWarm}`);
   log("/warm with only the public demo key ->", publicWarm);
 
-  page.once("dialog", (d) => d.accept("wrong"));
   await page.click("#warm");
+  await page.waitForSelector("#key-dialog[open]", { timeout: 5000 });
+  if ((await page.getAttribute("#key-input", "type")) !== "password") {
+    throw new Error("presenter key input is not masked (type=password)");
+  }
+  await page.fill("#key-input", "wrong");
+  await page.click("#key-submit");
   await page.waitForFunction(() => document.getElementById("status").textContent === "chave do apresentador errada",
     null, { timeout: 5000 });
   log("wrong presenter key -> stays", await state(page));
 
-  page.once("dialog", (d) => d.accept("dev-admin"));
   await page.click("#warm");
+  await page.waitForSelector("#key-dialog[open]", { timeout: 5000 });
+  await page.fill("#key-input", "dev-admin");
+  await page.click("#key-submit");
   await page.waitForSelector('#state[data-state="live"]', { timeout: 15000 });
   log("after Warm up with decider back:", await state(page));
   expectHttpErrors = false;
@@ -228,6 +235,9 @@ const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
   if (shown.text !== fallbackText || shown.fontStyle !== "italic") throw new Error(`fallback shown as ${JSON.stringify(shown)}`);
   log("a fallback reply is shown in italics:", shown.text);
   await page.unroute("**/style");
+  await page.click("#explain");
+  await page.waitForSelector('#look-advice[data-tone="done"]', { timeout: 15000 });
+  log("retrying #explain after fallback succeeded");
 
   if (errors.length) throw new Error(`console errors:\n${errors.join("\n")}`);
   log("no unexpected console errors");

@@ -228,3 +228,43 @@ def test_http_backend_reports_cold_when_the_decider_is_down():
     assert call(backend, "POST", "/choose", CHOOSE_BODY) == (503, {"state": "cold"})
     assert call(backend, "POST", "/facts", FACTS_BODY) == (503, {"state": "cold"})
     assert call(backend, "POST", "/warm")[0] == 202
+
+
+def test_sagemaker_backend_maps_503_model_error_to_warming():
+    err = ClientError({"Error": {"Code": "ModelError", "Message": "loading"}, "OriginalStatusCode": 503},
+                      "InvokeEndpoint")
+    assert call(sagemaker(err), "POST", "/score", b"{}") == (503, {"state": "warming"})
+
+
+def test_sagemaker_from_env_configures_control_client_timeout_and_retries(monkeypatch):
+    import boto3
+
+    seen = {}
+
+    def fake_client(service, config=None):
+        seen[service] = config
+        return object()
+
+    monkeypatch.setattr(boto3, "client", fake_client)
+    monkeypatch.setenv("ENDPOINT_NAME", "ep")
+    monkeypatch.setenv("INFERENCE_COMPONENT", "ic")
+    SageMakerBackend.from_env()
+    assert seen["sagemaker"].read_timeout == 10
+    assert seen["sagemaker"].retries == {"max_attempts": 2}
+    assert seen["sagemaker-runtime"].read_timeout == 70
+
+
+def test_http_backend_distinguishes_timeout_from_cold_and_guards_bad_json(monkeypatch):
+    import urllib.error
+
+    backend = HttpBackend("http://127.0.0.1:9")
+
+    monkeypatch.setattr(backend, "_call", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("timed out")))
+    assert backend.invoke(b"{}") == (504, {"error": "decider timed out"})
+
+    monkeypatch.setattr(backend, "_call", lambda *a, **kw: (_ for _ in ()).throw(
+        urllib.error.URLError(TimeoutError("timed out"))))
+    assert backend.invoke(b"{}") == (504, {"error": "decider timed out"})
+
+    monkeypatch.setattr(backend, "_call", lambda *a, **kw: (502, b"<html>bad gateway</html>"))
+    assert backend.invoke(b"{}") == (502, {"error": "invalid decider response"})

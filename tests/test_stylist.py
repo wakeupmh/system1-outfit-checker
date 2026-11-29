@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
+from pydantic import Field
 
 import stylist.app as stylist_app
 from stylist.app import CANNED_ADVICE, CANNED_CHOICE_ADVICE, CannedLlm, Stylist, build_app, stylist_from_env
@@ -44,7 +45,7 @@ def test_style_rejects_a_missing_verdict():
 
 
 class RecordingLlm(CannedLlm):
-    seen: list = []
+    seen: list = Field(default_factory=list)
 
     async def generate_content_async(self, llm_request, stream=False):
         self.seen.extend(llm_request.contents)
@@ -53,7 +54,6 @@ class RecordingLlm(CannedLlm):
 
 def test_the_agent_sees_only_the_verdict_facts_as_text():
     llm = RecordingLlm(model="rec")
-    llm.seen = []
     verdict = {**VERDICT, "image": "data:image/jpeg;base64,AAAA"}
     assert client(llm).post("/style", json={"verdict": verdict}).json() == {"advice": "ok"}
     parts = [p for c in llm.seen for p in c.parts]
@@ -259,7 +259,6 @@ def test_when_no_look_fits_the_stylist_and_fallback_say_so():
             "looks": [{"fit": 12, "level": 0.90, "facts": {"person": 0.9, "formality": "casual", "palette": "neutral", "shoes": 0.9}},
                       {"fit": 0, "level": 0.60, "facts": {"person": 0.9, "formality": "casual", "palette": "pastel", "shoes": 0.8}}]}
     llm = RecordingLlm(model="rec")
-    llm.seen = []
     assert client(llm).post("/style", json={"choice": poor}).json() == {"advice": "ok"}
     text = " ".join(p.text for c in llm.seen for p in c.parts)
     assert "nenhum dos 2 looks combina bem" in text and "look A com 12/100" in text and "Escolhido:" not in text
@@ -267,3 +266,61 @@ def test_when_no_look_fits_the_stylist_and_fallback_say_so():
     assert r.json()["advice"] == FALLBACK + (
         " para corrida no parque, nenhum dos looks combina bem (o mais próximo foi o look A, com 12 de 100 (casual, paleta neutra))."
         " Vale procurar outra opção no guarda-roupa.")
+
+
+def test_session_is_deleted_after_ask_success_and_timeout():
+    stylist = Stylist(CannedLlm(model="canned"))
+    c = TestClient(build_app(stylist, [ORIGIN]))
+    assert c.post("/style", json={"verdict": VERDICT}).status_code == 200
+    runner = stylist.verdict_runners[0]
+    assert asyncio.run(runner.session_service.list_sessions(app_name=runner.app_name, user_id="web")).sessions == []
+
+    slow_stylist = Stylist(SlowLlm(model="slow"), timeout_s=0.05)
+    assert TestClient(build_app(slow_stylist, [ORIGIN])).post("/style", json={"verdict": VERDICT}).json()["fallback"] is True
+    slow_runner = slow_stylist.verdict_runners[0]
+    assert asyncio.run(slow_runner.session_service.list_sessions(app_name=slow_runner.app_name, user_id="web")).sessions == []
+
+
+def test_fast_primary_failure_passes_remaining_budget_to_fallback():
+    class DelayedSecond(CannedLlm):
+        async def generate_content_async(self, llm_request, stream=False):
+            await asyncio.sleep(0.18)
+            yield LlmResponse(content=types.Content(role="model", parts=[types.Part(text="fallback ok")]))
+
+    # Total budget 0.30s: fixed split would give DelayedSecond 0.15s and fail; remaining-budget gives ~0.30s.
+    stylist = Stylist(RefusingLlm(model="refusing"), timeout_s=0.30, fallback_models=(DelayedSecond(model="delayed"),))
+    r = TestClient(build_app(stylist, [ORIGIN])).post("/style", json={"verdict": VERDICT})
+    assert r.json() == {"advice": "fallback ok"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"choice": {**CHOICE, "occasion": "  \n\t  "}},
+        {"verdict": {**VERDICT, "score": 101}},
+        {"verdict": {**VERDICT, "score": -1}},
+        {"verdict": {**VERDICT, "facts": {**VERDICT["facts"], "person": 1.1}}},
+        {"verdict": {**VERDICT, "facts": {**VERDICT["facts"], "shoes": -0.1}}},
+        {"choice": {**CHOICE, "looks": [{**CHOICE["looks"][0], "fit": 101}, CHOICE["looks"][1]]}},
+    ],
+)
+def test_style_rejects_out_of_bounds_or_whitespace_inputs(body):
+    assert client().post("/style", json=body).status_code == 422
+
+
+def test_occasion_newlines_are_normalized_before_prompt():
+    llm = RecordingLlm(model="rec")
+    choice = {**CHOICE, "occasion": "  jantar\nromântico  "}
+    assert client(llm).post("/style", json={"choice": choice}).status_code == 200
+    text = " ".join(p.text for c in llm.seen for p in c.parts)
+    assert "Ocasião: jantar romântico\n" in text
+
+
+def test_style_optional_demo_key(monkeypatch):
+    monkeypatch.delenv("DEMO_KEY", raising=False)
+    assert client().post("/style", json={"verdict": VERDICT}).status_code == 200
+
+    monkeypatch.setenv("DEMO_KEY", "secret")
+    assert client().post("/style", json={"verdict": VERDICT}).status_code == 401
+    assert client().post("/style", json={"verdict": VERDICT}, headers={"x-demo-key": "wrong"}).status_code == 401
+    assert client().post("/style", json={"verdict": VERDICT}, headers={"x-demo-key": "secret"}).status_code == 200

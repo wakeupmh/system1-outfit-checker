@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from google.adk.agents import Agent
 from google.adk.models.base_llm import BaseLlm
 from google.adk.models.llm_response import LlmResponse
 from google.adk.runners import InMemoryRunner
 from google.genai import types
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 INSTRUCTION = (
     "Você é um personal stylist simpático. Você recebe fatos que um modelo de visão mediu sobre o look "
@@ -67,20 +69,20 @@ log = logging.getLogger("stylist")
 
 
 class Facts(BaseModel):
-    person: float
+    person: float = Field(ge=0.0, le=1.0)
     formality: str
     palette: str
-    shoes: float
+    shoes: float = Field(ge=0.0, le=1.0)
 
 
 class Verdict(BaseModel):
-    score: int
+    score: int = Field(ge=0, le=100)
     level: float
     facts: Facts
 
 
 class Look(BaseModel):
-    fit: int
+    fit: int = Field(ge=0, le=100)
     level: float
     # /choose asks only the fit; the page adds the facts from /facts before it asks for advice, when it can.
     facts: Facts | None = None
@@ -92,6 +94,13 @@ class Choice(BaseModel):
     confident: bool
     margin: float
     looks: list[Look] = Field(min_length=2, max_length=3)
+
+    @field_validator("occasion", mode="before")
+    @classmethod
+    def _clean_occasion(cls, v):
+        if isinstance(v, str):
+            return " ".join(v.splitlines()).strip()
+        return v
 
     @model_validator(mode="after")
     def _pick_is_a_look(self):
@@ -188,12 +197,17 @@ def _runner(name: str, model, instruction: str) -> InMemoryRunner:
 
 async def _ask(runner: InMemoryRunner, text: str) -> str:
     session = await runner.session_service.create_session(app_name=runner.app_name, user_id="web")
-    message = types.Content(role="user", parts=[types.Part(text=text)])
-    reply = ""
-    async for event in runner.run_async(user_id="web", session_id=session.id, new_message=message):
-        if event.is_final_response() and event.content and event.content.parts:
-            reply = "".join(p.text or "" for p in event.content.parts)
-    return reply.strip()
+    try:
+        message = types.Content(role="user", parts=[types.Part(text=text)])
+        reply = ""
+        async for event in runner.run_async(user_id="web", session_id=session.id, new_message=message):
+            if event.is_final_response() and event.content and event.content.parts:
+                reply = "".join(p.text or "" for p in event.content.parts)
+        return reply.strip()
+    finally:
+        await runner.session_service.delete_session(
+            app_name=runner.app_name, user_id="web", session_id=session.id
+        )
 
 
 def _runners(base: str, models: tuple[str, ...], instruction: str) -> list[InMemoryRunner]:
@@ -217,8 +231,13 @@ class Stylist:
         models = self.choice_models if choice else self.verdict_models
         runners = self.choice_runners if choice else self.verdict_runners
         text = describe_choice(req.choice) if choice else describe(req.verdict)
-        share = self.timeout_s / len(models)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.timeout_s
         for i, model in enumerate(models):
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            share = remaining / (len(models) - i)
             try:
                 advice = await asyncio.wait_for(_ask(runners[i], text), share)
                 if advice:
@@ -227,16 +246,19 @@ class Stylist:
                     return advice, False
                 raise RuntimeError("the model returned no text")
             except Exception as e:
-                # One busy or silent model must not eat the others' time, so each gets its share.
-                log.warning("stylist: %s gave no advice in %.0f s (%r); %s", model, share, e,
+                # One busy or silent model must not eat the others' time, so each gets an even share of what's left.
+                log.warning("stylist: %s gave no advice in %.1f s (%r); %s", model, share, e,
                             "the next model is asked" if i + 1 < len(models) else "the numbers follow")
         return fallback_advice(req.verdict, req.choice), True
 
 
-def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
+def build_app(stylist: Stylist, allowed_origins: list[str], demo_key: str | None = None) -> FastAPI:
     app = FastAPI()
     app.add_middleware(
-        CORSMiddleware, allow_origins=allowed_origins, allow_methods=["GET", "POST"], allow_headers=["content-type"]
+        CORSMiddleware,
+        allow_origins=allowed_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["content-type", "x-demo-key"],
     )
 
     # /health is the one the page and make warm call: on Cloud Run, Google's front end answers /healthz
@@ -247,7 +269,12 @@ def build_app(stylist: Stylist, allowed_origins: list[str]) -> FastAPI:
         return {"ok": True}
 
     @app.post("/style")
-    async def style(req: StyleRequest):
+    async def style(req: StyleRequest, request: Request):
+        expected = os.environ.get("DEMO_KEY", "") if demo_key is None else demo_key
+        if expected:
+            given = request.headers.get("x-demo-key", "")
+            if not hmac.compare_digest(given.encode(), expected.encode()):
+                return JSONResponse({"error": "missing or wrong x-demo-key"}, status_code=401)
         advice, fallback = await stylist.advise(req)
         return {"advice": advice, "fallback": True} if fallback else {"advice": advice}
 

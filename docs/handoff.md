@@ -13,7 +13,7 @@ live, and a Gemini stylist explains the pick. Done means all three are true:
 2. The same rehearsal passes against the deployed page with `BASE=<hosting url>` (Plan A).
 3. The presenter's own looks give the pick they expect, and the meter uses most of its 0 to 100 range.
 
-## Where things are (main at 271642d)
+## Where things are
 
 | Part | Where | State |
 |---|---|---|
@@ -22,8 +22,8 @@ live, and a Gemini stylist explains the pick. Done means all three are true:
 | Stylist: ADK + Gemini, explains a Choice in pt-BR | `stylist/` | Run with a real key on 2026-11-28: `gemini-3.5-flash-lite` answers in about 1 s; when a model gives nothing in 10 s the stylist asks `gemini-3.1-flash-lite`, and past 20 s it answers with the numbers. On Cloud Run since 2026-11-28: 10.6 s from zero, 1.1 s warm (G16) |
 | Page: Escolher o look and Termômetro, neobrutalist | `web/` | Done. Browser e2e and deployed `dev/rehearse.js` pass |
 | Terraform for both clouds, Makefile | `infra/`, `Makefile` | Applied end-to-end (including GPU endpoint, inference component with `decider_memory_mb = 128`, auto-scaling, Cloud Run, Firebase hosting) on 2026-11-29 |
-| GitHub Actions: CI on PRs, deploy on merge | `.github/workflows/` | CI green. Deploy gated by `DEPLOY_ENABLED` |
-| Keyless CI credentials bootstrap | `infra/bootstrap/` | Validated. Never applied |
+| GitHub Actions: CI on PRs, deploy on merge | `.github/workflows/` | CI green. Keyless deploy workflow live (PR #22 `f7f9cb1`), gated on merges by `DEPLOY_ENABLED` |
+| Keyless CI credentials bootstrap | `infra/bootstrap/` | Applied and verified live with GitHub Actions |
 | Measurements and open questions | `docs/unknowns.md` | Up to date |
 | Demo-day runbook (artifact, not in the repo) | https://claude.ai/artifact/Xrk7UF7LN5vSNwA3fDM7k6 | Private to the presenter |
 
@@ -107,8 +107,7 @@ Calibrate: real photos scored about one level below stock ones. Set `LEVEL_LO`/`
 The AWS side was checked on 2026-11-28. The quota is 1 in `us-east-1` (C4), and a dedicated IAM user reaches
 the presenter's personal account under the `personal` profile, so every command runs with `AWS_PROFILE=personal`
 (C11). That account also runs other work, and its Lambda concurrency limit is 10, so
-`infra/terraform.tfvars` needs `frontdoor_concurrency = -1` (C14, C15). The Google side is still open: `gcloud`
-and the Firebase CLI are on the Mac (G12), but neither is logged in, and logins are the presenter's.
+`infra/terraform.tfvars` needs `frontdoor_concurrency = -1` (C14, C15). The Google side (`gcloud` and Firebase CLI, G12) is logged in and verified on the presenter's Mac.
 
 ### 4. First deploy from the laptop
 
@@ -120,7 +119,8 @@ CI). What is left to learn here is AWS and Google themselves: quota, IAM, scale 
 
 Deployed without the GPU on 2026-11-28, from the laptop: hosting, the front door, the stylist on Cloud Run and
 the page are up, and `make status` says `cold` (G13 to G16 in `docs/unknowns.md`). The hosting URL is in
-`terraform -chdir=infra output hosting_url`. Still to learn with the GPU: M3, M4, C3 and the scale-in.
+`terraform -chdir=infra output hosting_url`. M3, M4, C3, and C17 (`decider_memory_mb = 128`) were all verified on
+2026-11-29 (`REHEARSAL OK` against the hosted page); only idle scale-in timing remains unmeasured.
 
 ```bash
 cp infra/terraform.tfvars.example infra/terraform.tfvars   # gcp_project, gemini_api_key
@@ -140,7 +140,7 @@ Likely failures and where to look:
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | Endpoint stuck creating, or a capacity or quota error | GPU quota 0 or region without g6 | Quota request; try `us-west-2` |
-| Inference component fails health check | Weights download over 900 s, or out of host memory | CloudWatch logs under `/aws/sagemaker/`; raise `decider_memory_mb` or use `ml.g5.xlarge` |
+| Inference component fails health check | Weights download over 900 s, container startup error, or placement rejection if `decider_memory_mb` > 128 | Keep `decider_memory_mb = 128` (C17: SageMaker `ml.g6.xlarge` refused 1024/4096/8192 MB at placement). Check CloudWatch logs under `/aws/sagemaker/` or try `ml.g5.xlarge` |
 | Page gets 403 from the front door | Function URL permissions | Lambda adds both for a public URL and Terraform one more (`infra/frontdoor.tf`, C8) |
 | `make up` stops at `google_project_service` with a 403 | A new project has no Cloud Resource Manager API | Terraform turns it on first (G13); by hand, `gcloud services enable cloudresourcemanager.googleapis.com` |
 | `make warm` says `stylist ... 404`, or the stylist never wakes | Google's front end answers `/healthz` on Cloud Run itself | The stylist serves `/health`, and the page and `make warm` call it (G15) |
@@ -150,12 +150,13 @@ Likely failures and where to look:
 | Cloud Build cannot read the source or push | The project's default service account has no role in a new project | Terraform's `outfit-cloudbuild` builds (G14); rerun `make up` |
 | The decider image will not fit on the laptop | 18 GB on disk for one 13 GB image | `make decider-image-cloud` builds it on CodeBuild (C16) |
 
-### 5. Deploys from GitHub (optional before the talk)
+### 5. Deploys from GitHub (live)
 
-Follow `docs/ci.md`: apply `infra/bootstrap/`, create the `production` environment with the printed variables
-and the `GEMINI_API_KEY` secret, set `TF_STATE_BUCKET` locally so the laptop and CI share state, then set
-`DEPLOY_ENABLED=true`. Check: Actions > deploy > Run workflow > `status` succeeds. Skip this step if time is
-short; the laptop can run `make` on the day.
+Keyless CI/CD via `infra/bootstrap/` is applied and live (`docs/ci.md`): OIDC on AWS, Workload Identity
+Federation on Google, and shared Terraform state in S3 (`TF_STATE_BUCKET`). Merges to `main` deploy when
+`DEPLOY_ENABLED=true` (skipping `docs/**`, `**.md`, `bench/**`, `tests/**`), and `Actions > deploy > Run workflow`
+can run `up`, `warm`, `sleep`, `status`, or `down` by hand. Set `TF_STATE_BUCKET` locally when running `make`
+from the laptop so both share state.
 
 ### 6. Rehearsal
 

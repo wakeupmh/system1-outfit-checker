@@ -32,10 +32,11 @@ class SageMakerBackend:
         import boto3
         from botocore.config import Config
 
-        config = Config(read_timeout=70, retries={"max_attempts": 1})
+        runtime_config = Config(read_timeout=70, retries={"max_attempts": 1})
+        control_config = Config(read_timeout=10, retries={"max_attempts": 2})
         return cls(
-            boto3.client("sagemaker-runtime", config=config),
-            boto3.client("sagemaker"),
+            boto3.client("sagemaker-runtime", config=runtime_config),
+            boto3.client("sagemaker", config=control_config),
             os.environ["ENDPOINT_NAME"],
             os.environ["INFERENCE_COMPONENT"],
         )
@@ -80,6 +81,8 @@ class SageMakerBackend:
             error = e.response.get("Error", {})
             if error.get("Code") == "ModelError":
                 status = int(e.response.get("OriginalStatusCode") or 502)
+                if status == 503:
+                    return 503, {"state": WARMING}
                 return (status if 400 <= status < 500 else 502), {"error": error.get("Message", "")}
             if "capacity" in error.get("Message", "").lower():
                 return 503, {"state": COLD if self.state() == COLD else WARMING}
@@ -123,11 +126,21 @@ class HttpBackend:
     def invoke(self, body: bytes) -> tuple[int, dict]:
         try:
             status, data = self._call("/invocations", body, timeout=70)
+        except TimeoutError:
+            return 504, {"error": "decider timed out"}
+        except urllib.error.URLError as e:
+            if isinstance(e.reason, TimeoutError):
+                return 504, {"error": "decider timed out"}
+            return 503, {"state": COLD}
         except OSError:
             return 503, {"state": COLD}
         if status == 503:
             return 503, {"state": WARMING}
-        return status, json.loads(data)
+        try:
+            payload = json.loads(data)
+        except (ValueError, UnicodeDecodeError):
+            return 502, {"error": "invalid decider response"}
+        return status, payload
 
 
 BACKENDS = {"sagemaker": SageMakerBackend, "http": HttpBackend}
