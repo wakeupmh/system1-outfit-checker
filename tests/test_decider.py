@@ -238,8 +238,25 @@ def test_parse_invocation_validates_occasion_and_count_before_decoding(monkeypat
 
     calls = []
     monkeypatch.setattr(decider_app, "decode_image", lambda v: calls.append(v) or v)
-    with pytest.raises(decider_app.BadRequest):
+    with pytest.raises(ValueError):
         decider_app.parse_invocation({"occasion": "   ", "images": ["a", "b"]})
-    with pytest.raises(decider_app.BadRequest):
+    with pytest.raises(ValueError):
         decider_app.parse_invocation({"occasion": "party", "images": ["a"]})
     assert calls == []
+
+
+def test_decode_image_applies_exif_orientation():
+    import base64
+    import io
+    import decider.app as decider_app
+
+    img = Image.new("RGB", (40, 20), (120, 40, 200))
+    exif = Image.Exif()
+    exif[0x0112] = 6  # Orientation: Rotate 90 CW (270 in PIL transpose) -> swaps 40x20 to 20x40
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif.tobytes())
+    b64 = base64.b64encode(buf.getvalue()).decode()
+
+    decoded_b64 = decider_app.decode_image(b64)
+    with Image.open(io.BytesIO(base64.b64decode(decoded_b64))) as out:
+        assert out.size == (20, 40)

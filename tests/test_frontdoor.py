@@ -236,6 +236,12 @@ def test_sagemaker_backend_maps_503_model_error_to_warming():
     assert call(sagemaker(err), "POST", "/score", b"{}") == (503, {"state": "warming"})
 
 
+def test_sagemaker_backend_maps_model_not_ready_to_warming():
+    err = ClientError({"Error": {"Code": "ModelNotReadyException", "Message": "Model is loading"}},
+                      "InvokeEndpoint")
+    assert call(sagemaker(err), "POST", "/score", b"{}") == (503, {"state": "warming"})
+
+
 def test_sagemaker_from_env_configures_control_client_timeout_and_retries(monkeypatch):
     import boto3
 
@@ -268,3 +274,45 @@ def test_http_backend_distinguishes_timeout_from_cold_and_guards_bad_json(monkey
 
     monkeypatch.setattr(backend, "_call", lambda *a, **kw: (502, b"<html>bad gateway</html>"))
     assert backend.invoke(b"{}") == (502, {"error": "invalid decider response"})
+
+
+def test_safe_route_catches_backend_exceptions_and_logs_to_stream():
+    boom = ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "InvokeEndpoint")
+    err_buf = io.StringIO()
+    status, payload = fd.safe_route("POST", "/score", AUTH, b"{}", sagemaker(boom), KEYS, error_stream=err_buf)
+    assert (status, payload) == (502, {"error": "decider call failed"})
+    assert "front door error:" in err_buf.getvalue()
+
+
+def test_local_handler_wires_do_options_and_safe_route():
+    from frontdoor import local
+
+    class StubHandler(local.Handler):
+        def __init__(self, path="/score", headers=None):
+            self.path = path
+            self.headers = headers or {}
+            self.rfile = io.BytesIO()
+            self.wfile = io.BytesIO()
+            self.sent = []
+            self.backend = sagemaker()
+            self.keys = KEYS
+
+        def send_response(self, code, message=None):
+            self.sent.append(("status", code))
+
+        def send_header(self, keyword, value):
+            self.sent.append((keyword, value))
+
+        def end_headers(self):
+            pass
+
+    h = StubHandler()
+    h.do_OPTIONS()
+    assert h.sent[0] == ("status", 204)
+
+    boom = ClientError({"Error": {"Code": "ThrottlingException", "Message": "slow down"}}, "InvokeEndpoint")
+    h_err = StubHandler(headers=AUTH)
+    h_err.backend = sagemaker(boom)
+    h_err.do_POST()
+    assert h_err.sent[0] == ("status", 502)
+    assert json.loads(h_err.wfile.getvalue()) == {"error": "decider call failed"}

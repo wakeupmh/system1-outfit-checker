@@ -1,17 +1,12 @@
 // Drives the local stack in headless Chromium with a fake camera. Start dev/run.sh first.
 //   NODE_PATH=$(npm root -g) node dev/e2e.js
 // BASE and DECIDER_PORT point it at a stack on other ports.
-const { chromium } = require("playwright");
 const { execSync, spawn } = require("child_process");
 const path = require("path");
+const { REPO, BASE, OUT, STOCK, launchBrowser, decided } = require("./browser");
 
-const REPO = process.env.REPO || path.resolve(__dirname, "..");
 const PY = process.env.PY || "python3";
-const OUT = process.env.OUT || require("os").tmpdir();
-const BASE = process.env.BASE || "http://localhost:9000";
 const DECIDER_PORT = process.env.DECIDER_PORT || "8080";
-const STOCK = ["deepfashion_0.jpg", "deepfashion_10.jpg", "deepfashion_4.jpg"]
-  .map((f) => path.join(REPO, "bench", ".images", f));
 // The stock photos are gitignored; without them (as in CI) use generated stand-ins. The mock decider only
 // hashes the bytes, so the check is the same either way.
 const IMAGES = STOCK.every((f) => require("fs").existsSync(f)) ? STOCK : (() => {
@@ -20,16 +15,10 @@ const IMAGES = STOCK.every((f) => require("fs").existsSync(f)) ? STOCK : (() => 
   return [0, 1, 2].map((i) => path.join(dir, `look_${i}.jpg`));
 })();
 const state = (page) => page.getAttribute("#state", "data-state");
-async function decided(page) {
-  await page.waitForSelector('#mode-look:is([data-phase="revealed"], [data-phase="failed"])', { timeout: 60000 });
-  if (await page.$('#mode-look[data-phase="failed"]')) throw new Error(`/choose failed: ${await page.textContent("#hint")}`);
-}
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 (async () => {
-  const browser = await chromium.launch({
-    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
-  });
+  const browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
   const errors = [];
   let expectHttpErrors = false;

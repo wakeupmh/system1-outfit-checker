@@ -64,7 +64,7 @@ jobs:
           GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
           GCP_DEPLOY_SA: ${{ vars.GCP_DEPLOY_SA }}
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Free disk for the CUDA image
         if: env.ACTION == 'up'
@@ -73,28 +73,28 @@ jobs:
           docker system prune -af
           df -h /
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-duration-seconds: 7200
 
-      - uses: google-github-actions/auth@v2
+      - uses: google-github-actions/auth@v3
         if: env.ACTION != 'sleep' && env.ACTION != 'status'
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_DEPLOY_SA }}
           create_credentials_file: true
 
-      - uses: google-github-actions/setup-gcloud@v2
+      - uses: google-github-actions/setup-gcloud@v3
         if: env.ACTION != 'sleep' && env.ACTION != 'status'
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.17.2"
           terraform_wrapper: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         if: env.ACTION == 'up'
         with:
           node-version: "22"
@@ -119,7 +119,7 @@ jobs:
       - name: make ${{ env.ACTION }}
         if: env.ACTION != 'up'
         run: |
-          make init
+          if [ "$ACTION" != "down" ]; then make init; fi
           make "$ACTION"
 
       - name: Summary
