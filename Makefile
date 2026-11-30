@@ -48,11 +48,19 @@ init:
 
 # What has to exist before an image is pushed: the two registries, and the account Cloud Build builds as.
 repos:
-	$(TF) apply -input=false -auto-approve \
-		-target=aws_ecr_repository.decider \
-		-target=google_artifact_registry_repository.stylist \
-		-target=google_service_account.cloudbuild \
-		-target=google_project_iam_member.cloudbuild
+	@state=$$($(TF) state list 2>/dev/null || true); \
+	if grep -qx 'aws_ecr_repository.decider' <<<"$$state" \
+		&& grep -qx 'google_artifact_registry_repository.stylist' <<<"$$state" \
+		&& grep -qx 'google_service_account.cloudbuild' <<<"$$state" \
+		&& grep -qx 'google_project_iam_member.cloudbuild' <<<"$$state"; then \
+		echo "registries already in state, skipping targeted apply"; \
+	else \
+		$(TF) apply -input=false -auto-approve \
+			-target=aws_ecr_repository.decider \
+			-target=google_artifact_registry_repository.stylist \
+			-target=google_service_account.cloudbuild \
+			-target=google_project_iam_member.cloudbuild; \
+	fi
 
 images: decider-image stylist-image
 	decider_tag=$$($(call dirhash,decider)); \
