@@ -161,7 +161,8 @@ resource "aws_appautoscaling_policy" "decider_scale_in" {
 # and 12.9 GB once unpacked, and Podman keeps both until the push. make decider-image-cloud starts a build of
 # the current commit under the tag that make up computes from the same files.
 resource "aws_iam_role" "decider_builder" {
-  name = "${var.name}-decider-builder"
+  count = var.enable_cloud_builder ? 1 : 0
+  name  = "${var.name}-decider-builder"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -174,8 +175,9 @@ resource "aws_iam_role" "decider_builder" {
 }
 
 resource "aws_iam_role_policy" "decider_builder" {
-  name = "${var.name}-decider-builder"
-  role = aws_iam_role.decider_builder.id
+  count = var.enable_cloud_builder ? 1 : 0
+  name  = "${var.name}-decider-builder"
+  role  = aws_iam_role.decider_builder[0].id
 
   policy = jsonencode({
     Version = "2012-10-17"
@@ -201,20 +203,22 @@ resource "aws_iam_role_policy" "decider_builder" {
       {
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "${aws_cloudwatch_log_group.decider_builder.arn}:*"
+        Resource = "${aws_cloudwatch_log_group.decider_builder[0].arn}:*"
       },
     ]
   })
 }
 
 resource "aws_cloudwatch_log_group" "decider_builder" {
+  count             = var.enable_cloud_builder ? 1 : 0
   name              = "/aws/codebuild/${var.name}-decider-builder"
   retention_in_days = var.log_retention_days
 }
 
 resource "aws_codebuild_project" "decider_builder" {
+  count         = var.enable_cloud_builder ? 1 : 0
   name          = "${var.name}-decider-builder"
-  service_role  = aws_iam_role.decider_builder.arn
+  service_role  = aws_iam_role.decider_builder[0].arn
   build_timeout = 60
 
   artifacts {
@@ -244,7 +248,7 @@ resource "aws_codebuild_project" "decider_builder" {
 
   logs_config {
     cloudwatch_logs {
-      group_name  = aws_cloudwatch_log_group.decider_builder.name
+      group_name  = aws_cloudwatch_log_group.decider_builder[0].name
       stream_name = "build"
     }
   }

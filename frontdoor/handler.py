@@ -84,6 +84,8 @@ class SageMakerBackend:
                 if status == 503:
                     return 503, {"state": WARMING}
                 return (status if 400 <= status < 500 else 502), {"error": error.get("Message", "")}
+            if error.get("Code") == "ModelNotReadyException":
+                return 503, {"state": WARMING}
             if "capacity" in error.get("Message", "").lower():
                 return 503, {"state": COLD if self.state() == COLD else WARMING}
             raise
@@ -178,6 +180,23 @@ def route(method: str, path: str, headers: dict, body: bytes, backend, keys: dic
     return op(backend, body)
 
 
+def safe_route(
+    method: str,
+    path: str,
+    headers: dict,
+    body: bytes,
+    backend,
+    keys: dict,
+    *,
+    error_stream=None,
+) -> tuple[int, dict]:
+    try:
+        return route(method, path, headers, body, backend, keys)
+    except Exception as e:
+        print(f"front door error: {e!r}", file=error_stream)
+        return 502, {"error": "decider call failed"}
+
+
 _backend = None
 
 
@@ -187,16 +206,12 @@ def handler(event, context):
         _backend = BACKENDS[os.environ.get("BACKEND", "sagemaker")].from_env()
     body = event.get("body") or ""
     raw = base64.b64decode(body) if event.get("isBase64Encoded") else body.encode()
-    try:
-        status, payload = route(
-            event["requestContext"]["http"]["method"],
-            event.get("rawPath", "/"),
-            event.get("headers") or {},
-            raw,
-            _backend,
-            keys_from_env(),
-        )
-    except Exception as e:
-        print(f"front door error: {e!r}")
-        status, payload = 502, {"error": "decider call failed"}
+    status, payload = safe_route(
+        event["requestContext"]["http"]["method"],
+        event.get("rawPath", "/"),
+        event.get("headers") or {},
+        raw,
+        _backend,
+        keys_from_env(),
+    )
     return {"statusCode": status, "headers": {"content-type": "application/json"}, "body": json.dumps(payload)}

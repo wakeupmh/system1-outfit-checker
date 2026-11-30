@@ -14,7 +14,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from frontdoor.handler import BACKENDS, ROUTES, keys_from_env, route
+from frontdoor.handler import BACKENDS, ROUTES, keys_from_env, safe_route
 
 WEB = Path(os.environ.get("WEB_DIR", Path(__file__).resolve().parent.parent / "web")).resolve()
 API_PATHS = {path for _, path in ROUTES}
@@ -28,11 +28,9 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("content-length") or 0)
         body = self.rfile.read(length) if length else b""
         headers = {k.lower(): v for k, v in self.headers.items()}
-        try:
-            status, payload = route(method, self.path.split("?")[0], headers, body, self.backend, self.keys)
-        except Exception as e:
-            print(f"front door error: {e!r}", file=sys.stderr)
-            status, payload = 502, {"error": "decider call failed"}
+        status, payload = safe_route(
+            method, self.path.split("?")[0], headers, body, self.backend, self.keys, error_stream=sys.stderr
+        )
         self._send(status, json.dumps(payload).encode(), "application/json")
 
     def _config(self):
@@ -65,6 +63,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._api("POST")
+
+    def do_OPTIONS(self):
+        self._api("OPTIONS")
 
     def log_message(self, fmt, *args):
         pass

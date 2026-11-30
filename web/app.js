@@ -571,7 +571,7 @@ const slotEls = LETTERS.map((letter, i) => {
       <span class="letter">${letter}</span>
       <div class="actions">
         <button class="btn btn-sm snap">Foto</button>
-        <label class="btn btn-sm up" title="Enviar um arquivo" aria-label="Enviar arquivo pro look ${letter}">↑<input type="file" accept="image/*"></label>
+        <label class="btn btn-sm up" title="Enviar um arquivo">↑<input type="file" accept="image/*" aria-label="Enviar arquivo pro look ${letter}"></label>
       </div>
       <div class="score">
         <div class="fitbar"><i></i></div>

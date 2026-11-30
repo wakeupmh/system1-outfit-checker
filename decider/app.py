@@ -16,7 +16,7 @@ from dataclasses import dataclass
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.concurrency import run_in_threadpool
 
 from decider.questions import (
@@ -40,14 +40,6 @@ LOCK_TIMEOUT_S = float(os.environ.get("DECIDER_LOCK_TIMEOUT_S", "15"))
 log = logging.getLogger("decider")
 
 
-class BadRequest(ValueError):
-    pass
-
-
-class BadImage(BadRequest):
-    pass
-
-
 class BusyError(RuntimeError):
     pass
 
@@ -55,19 +47,20 @@ class BusyError(RuntimeError):
 def decode_image(value: object) -> str:
     """Base64 JPEG of the image, at most MAX_SIDE px, from a base64 string with an optional data: prefix."""
     if not isinstance(value, str) or not value:
-        raise BadImage("image must be a base64 string")
+        raise ValueError("image must be a base64 string")
     if value.startswith("data:"):
         if "," not in value:
-            raise BadImage("malformed data URL")
+            raise ValueError("malformed data URL")
         b64 = value.split(",", 1)[1]
     else:
         b64 = value
     if len(b64) > MAX_IMAGE_B64:
-        raise BadImage("image too large")
+        raise ValueError("image too large")
     try:
-        image = Image.open(io.BytesIO(base64.b64decode(b64, validate=True))).convert("RGB")
+        with Image.open(io.BytesIO(base64.b64decode(b64, validate=True))) as raw:
+            image = ImageOps.exif_transpose(raw).convert("RGB")
     except (binascii.Error, UnidentifiedImageError, Image.DecompressionBombError, OSError) as e:
-        raise BadImage(f"not an image: {e}") from e
+        raise ValueError(f"not an image: {e}") from e
     image.thumbnail((MAX_SIDE, MAX_SIDE))
     buf = io.BytesIO()
     image.save(buf, "JPEG", quality=85)
@@ -98,16 +91,16 @@ def parse_invocation(body: object) -> ScoreRequest | ChooseRequest | FactsReques
     if isinstance(body, dict) and "images" in body:
         images = body["images"]
         if not isinstance(images, list) or not MIN_FACTS <= len(images) <= MAX_LOOKS:
-            raise BadRequest(f"images must be a list of {MIN_FACTS} to {MAX_LOOKS} images")
+            raise ValueError(f"images must be a list of {MIN_FACTS} to {MAX_LOOKS} images")
         if "occasion" not in body:
             return FactsRequest(tuple(decode_image(i) for i in images))
         occasion = body["occasion"]
         if not isinstance(occasion, str) or not 1 <= len(occasion.strip()) <= MAX_OCCASION:
-            raise BadRequest(f"occasion must be 1 to {MAX_OCCASION} characters")
+            raise ValueError(f"occasion must be 1 to {MAX_OCCASION} characters")
         if len(images) < MIN_LOOKS:
-            raise BadRequest(f"a choice needs {MIN_LOOKS} to {MAX_LOOKS} images")
+            raise ValueError(f"a choice needs {MIN_LOOKS} to {MAX_LOOKS} images")
         return ChooseRequest(occasion.strip(), tuple(decode_image(i) for i in images))
-    raise BadRequest('body must be {"image": ...}, {"occasion": ..., "images": [...]} or {"images": [...]}')
+    raise ValueError('body must be {"image": ...}, {"occasion": ..., "images": [...]} or {"images": [...]}')
 
 
 def _mock_score(h: bytes) -> dict:
@@ -202,7 +195,7 @@ def build_app(load_engine, lock_timeout_s: float = LOCK_TIMEOUT_S) -> FastAPI:
     app = FastAPI(lifespan=lifespan)
 
     @app.get("/ping")
-    def ping():
+    async def ping():
         if slot["engine"] is None:
             return JSONResponse({"status": "loading", "error": slot["error"]}, status_code=503)
         return {"status": "ok", "model": slot["engine"].model}

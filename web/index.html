@@ -44,19 +44,19 @@
         <input id="occasion" class="occasion" type="text" maxlength="120" placeholder="…ou escreva a sua" autocomplete="off" aria-label="Ocasião">
       </div>
 
-      <div class="slots" id="slots" aria-label="Looks"></div>
+      <div class="slots" id="slots"></div>
 
       <div class="act">
         <button id="decide" class="btn btn-decide" disabled>DECIDIR</button>
         <p class="hint" id="hint" role="status"></p>
         <button id="look-warm" class="btn btn-yellow" hidden>Aquecer o modelo</button>
-        <div class="verdict" id="verdict" hidden>
+        <div class="verdict" id="verdict" aria-live="polite" hidden>
           <div class="margin" id="margin"></div>
           <div class="verdict-actions">
             <button id="explain" class="btn btn-yellow"></button>
             <button id="again" class="btn">Começar de novo</button>
           </div>
-          <p class="advice bubble" id="look-advice" hidden></p>
+          <p class="advice bubble" id="look-advice" aria-live="polite" hidden></p>
         </div>
       </div>
 
@@ -99,7 +99,7 @@
           <button id="stop" class="btn" hidden>Parar</button>
           <button id="styleme" class="btn btn-pink" disabled>Me dá uma dica</button>
         </div>
-        <p class="advice bubble" id="advice" hidden></p>
+        <p class="advice bubble" id="advice" aria-live="polite" hidden></p>
         <p class="status" id="status">câmera desligada</p>
       </div>
     </section>

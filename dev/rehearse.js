@@ -3,15 +3,11 @@
 //   NODE_PATH=$(npm root -g) node dev/rehearse.js
 // BASE points it at another front door, e.g. the deployed page. Looks default to the bench studio trio
 // (python bench/choice_eval.py downloads them); LOOKS=a.jpg,b.jpg,c.jpg uses your own and skips the checks.
-const { chromium } = require("playwright");
 const path = require("path");
+const { BASE, OUT, STOCK, launchBrowser, decided } = require("./browser");
 
-const REPO = path.resolve(__dirname, "..");
-const BASE = process.env.BASE || "http://localhost:9000";
-const OUT = process.env.OUT || require("os").tmpdir();
 const OWN = process.env.LOOKS ? process.env.LOOKS.split(",") : null;
-const LOOKS = OWN || ["deepfashion_0.jpg", "deepfashion_10.jpg", "deepfashion_4.jpg"]
-  .map((f) => path.join(REPO, "bench", ".images", f));
+const LOOKS = OWN || STOCK;
 // Expected picks for the studio trio (plain tank, blazer, plaid dress), measured in docs/unknowns.md.
 const CASES = [
   { chip: "Jantar romântico", expect: 1, name: "blazer" },
@@ -19,9 +15,7 @@ const CASES = [
 ];
 
 (async () => {
-  const browser = await chromium.launch({
-    args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
-  });
+  const browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -33,13 +27,15 @@ const CASES = [
     await page.click(`.chip:has-text("${c.chip}")`);
     const t = Date.now();
     await page.click("#decide");
-    await page.waitForSelector('#mode-look:is([data-phase="revealed"], [data-phase="failed"])', { timeout: 120000 });
-    const secs = ((Date.now() - t) / 1000).toFixed(1);
-    if (await page.$('#mode-look[data-phase="failed"]')) {
+    try {
+      await decided(page, 120000);
+    } catch (e) {
+      const secs = ((Date.now() - t) / 1000).toFixed(1);
       failed = true;
-      console.log(`FAIL ${c.chip}: ${await page.textContent("#hint")} (${secs} s)`);
+      console.log(`FAIL ${c.chip}: ${e.message} (${secs} s)`);
       continue;
     }
+    const secs = ((Date.now() - t) / 1000).toFixed(1);
     const choice = await page.evaluate(() => {
       const el = document.getElementById("engine-json");
       return el && el.textContent ? JSON.parse(el.textContent) : null;

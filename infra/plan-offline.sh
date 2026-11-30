@@ -9,8 +9,12 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 mkdir -p "$work/infra"
-# The .tf files, the lock file, and what they read with file(): the CodeBuild build spec.
-cp "$infra"/*.tf "$infra/.terraform.lock.hcl" "$infra"/*.yml "$work/infra/"
+# The .tf files (excluding backend_override.tf), the lock file, and what they read with file(): the CodeBuild build spec.
+for f in "$infra"/*.tf; do
+  [ "$(basename "$f")" = "backend_override.tf" ] && continue
+  cp "$f" "$work/infra/"
+done
+cp "$infra/.terraform.lock.hcl" "$infra"/*.yml "$work/infra/"
 
 if [ -f "$repo/frontdoor/handler.py" ]; then
   cp -r "$repo/frontdoor" "$work/frontdoor"

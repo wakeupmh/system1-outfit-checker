@@ -108,6 +108,12 @@ variable "log_retention_days" {
   default = 7
 }
 
+variable "enable_cloud_builder" {
+  description = "Create the CodeBuild project and IAM role for make decider-image-cloud."
+  type        = bool
+  default     = false
+}
+
 variable "repo_url" {
   description = "Where CodeBuild fetches the commit for make decider-image-cloud. Public, so no credential."
   type        = string

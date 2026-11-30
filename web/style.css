@@ -33,6 +33,8 @@ body {
   overflow-x: clip;
 }
 button, input { font: inherit; color: inherit; }
+:is(a, button, summary, input, .chip, .clear):focus-visible,
+.up:focus-within { outline: 4px solid var(--pink); outline-offset: 2px; }
 [hidden] { display: none !important; }
 
 /* ---------- header ---------- */

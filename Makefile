@@ -6,7 +6,14 @@ TF     := terraform -chdir=infra
 IMAGES := infra/images.auto.tfvars
 
 # Reads a value from tfvars or state without needing a full apply first.
-tfval = echo '$(1)' | $(TF) console | tr -d '"'
+tfval = echo '$(1)' | $(TF) console -lock=false | tr -d '"'
+# Preflight for targets that read from the S3 state backend before terraform output fails cryptically.
+define aws_preflight
+	@if [ -f infra/backend_override.tf ] && ! aws sts get-caller-identity >/dev/null 2>&1; then \
+		echo "AWS credentials failed for S3 state backend (infra/backend_override.tf exists). Set AWS_PROFILE=<profile> or export AWS credentials." >&2; \
+		exit 1; \
+	fi
+endef
 # Content hash of a directory, so an unchanged directory is not rebuilt or redeployed.
 dirhash = find $(1) -type f ! -path '*/__pycache__/*' -print0 | LC_ALL=C sort -z | xargs -0 cksum | cksum | cut -d' ' -f1
 
@@ -111,7 +118,18 @@ stylist-image:
 	fi
 
 apply:
-	$(TF) apply -input=false -auto-approve
+	@replace=""; \
+	state=$$($(TF) state list 2>/dev/null || true); \
+	if echo "$$state" | grep -qxF 'aws_sagemaker_endpoint.decider[0]' && ! echo "$$state" | grep -qxF 'aws_sagemaker_inference_component.decider[0]'; then \
+		endpoint="$$($(call tfval,var.name))-decider"; \
+		region="$$($(call tfval,var.aws_region))"; \
+		count=$$(aws sagemaker describe-endpoint --region "$$region" --endpoint-name "$$endpoint" --query 'ProductionVariants[0].CurrentInstanceCount' --output text 2>/dev/null || echo ""); \
+		if [ "$$count" = "0" ]; then \
+			echo "Endpoint $$endpoint has 0 instances and inference component is absent; replacing endpoint so it boots with 1 instance."; \
+			replace="-replace=aws_sagemaker_endpoint.decider[0]"; \
+		fi; \
+	fi; \
+	$(TF) apply -input=false -auto-approve $$replace
 
 web:
 	printf 'window.OUTFIT_CONFIG = {frontdoorUrl: %s, stylistUrl: %s, demoKey: %s};\n' \
@@ -125,11 +143,29 @@ down: config init
 	rm -f web/config.js firebase.json
 
 warm sleep:
-	@curl -sS -X POST -w ' %{http_code}\n' -H "x-admin-key: $$($(TF) output -raw admin_key)" "$$($(TF) output -raw frontdoor_url)/$@"
-	@if [ "$@" = warm ]; then printf 'stylist '; curl -sS -m 60 -w ' %{http_code} in %{time_total}s\n' "$$($(TF) output -raw stylist_url)/health"; fi
+	$(aws_preflight)
+	@out=$$($(TF) output -json); \
+	read -r frontdoor_url stylist_url admin_key < <(printf '%s' "$$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["frontdoor_url"]["value"], d["stylist_url"]["value"], d["admin_key"]["value"])'); \
+	resp=$$(curl -sS -X POST -w '\n%{http_code}' -H "x-admin-key: $$admin_key" "$$frontdoor_url/$@"); \
+	code=$${resp##*$$'\n'}; body=$${resp%$$'\n'*}; \
+	printf '%s %s\n' "$$body" "$$code"; \
+	[ "$$code" -lt 400 ] || exit 1; \
+	if [ "$@" = warm ]; then \
+		resp=$$(curl -sS -m 60 -w '\n%{http_code} %{time_total}' "$$stylist_url/health"); \
+		meta=$${resp##*$$'\n'}; body=$${resp%$$'\n'*}; \
+		code=$${meta%% *}; total=$${meta#* }; \
+		printf 'stylist %s %s in %ss\n' "$$body" "$$code" "$$total"; \
+		[ "$$code" -lt 400 ] || exit 1; \
+	fi
 
 status:
-	@curl -sS -w ' %{http_code}\n' -H "x-demo-key: $$($(TF) output -raw demo_key)" "$$($(TF) output -raw frontdoor_url)/status"
+	$(aws_preflight)
+	@out=$$($(TF) output -json); \
+	read -r frontdoor_url demo_key < <(printf '%s' "$$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["frontdoor_url"]["value"], d["demo_key"]["value"])'); \
+	resp=$$(curl -sS -w '\n%{http_code}' -H "x-demo-key: $$demo_key" "$$frontdoor_url/status"); \
+	code=$${resp##*$$'\n'}; body=$${resp%$$'\n'*}; \
+	printf '%s %s\n' "$$body" "$$code"; \
+	[ "$$code" -lt 400 ] || exit 1
 
 plan: config init
 	$(TF) plan -input=false
