@@ -6,7 +6,7 @@ TF     := terraform -chdir=infra
 IMAGES := infra/images.auto.tfvars
 
 # Reads a value from tfvars or state without needing a full apply first.
-tfval = echo '$(1)' | $(TF) console -lock=false | tr -d '"'
+tfval = echo '$(1)' | $(TF) console | tr -d '"'
 # Preflight for targets that read from the S3 state backend before terraform output fails cryptically.
 define aws_preflight
 	@if [ -f infra/backend_override.tf ] && ! aws sts get-caller-identity >/dev/null 2>&1; then \
