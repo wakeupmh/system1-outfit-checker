@@ -136,6 +136,35 @@ apply:
 			echo "Endpoint $$endpoint has 0 instances and inference component is absent; replacing endpoint so it boots with 1 instance."; \
 			replace="-replace=aws_sagemaker_endpoint.decider[0]"; \
 		fi; \
+	elif echo "$$state" | grep -qxF 'aws_sagemaker_inference_component.decider[0]'; then \
+		ic="$$($(call tfval,var.name))-decider"; \
+		region="$$($(call tfval,var.aws_region))"; \
+		desired_tag=$$($(call dirhash,decider)); \
+		desc=$$(aws sagemaker describe-inference-component --region "$$region" --inference-component-name "$$ic" --output json 2>/dev/null || true); \
+		if [ -n "$$desc" ]; then \
+			read -r cur_count spec_image < <(printf '%s' "$$desc" | python3 -c 'import json,sys; d=json.load(sys.stdin); rc=d.get("RuntimeConfig",{}); c=rc.get("CurrentCopyCount"); print(c if c is not None else "", d.get("Specification",{}).get("Container",{}).get("DeployedImage",{}).get("SpecifiedImage") or "")'); \
+			if [ "$$cur_count" = "0" ] && [ -n "$${spec_image:-}" ] && [[ "$$spec_image" != *":$$desired_tag" ]]; then \
+				echo "Inference component $$ic is asleep (CurrentCopyCount=0) and image tag changed; waking 0 -> 1 before updating container image."; \
+				aws sagemaker update-inference-component-runtime-config --region "$$region" --inference-component-name "$$ic" --desired-runtime-config CopyCount=1; \
+				woke=""; \
+				for _ in $$(seq 1 60); do \
+					sleep 10; \
+					poll=$$(aws sagemaker describe-inference-component --region "$$region" --inference-component-name "$$ic" --output json); \
+					read -r ic_status cur_count desired_count failure_reason < <(printf '%s' "$$poll" | python3 -c 'import json,sys; d=json.load(sys.stdin); rc=d.get("RuntimeConfig",{}); c=rc.get("CurrentCopyCount"); dc=rc.get("DesiredCopyCount"); print(d.get("InferenceComponentStatus") or "unknown", c if c is not None else 0, dc if dc is not None else 0, (d.get("FailureReason") or "").replace("\n"," "))'); \
+					if [ "$$ic_status" = "InService" ] && [ "$$cur_count" -ge 1 ]; then \
+						woke=1; \
+						break; \
+					elif [ "$$ic_status" = "Failed" ] || { [ "$$ic_status" = "InService" ] && [ "$$cur_count" = "0" ] && [ "$$desired_count" = "0" ]; }; then \
+						echo "Failed to wake $$ic (status=$$ic_status, CurrentCopyCount=$$cur_count, DesiredCopyCount=$$desired_count): $${failure_reason:-unknown}" >&2; \
+						exit 1; \
+					fi; \
+				done; \
+				if [ -z "$$woke" ]; then \
+					echo "Timed out waiting for $$ic to wake (last status=$${ic_status:-unknown}, CurrentCopyCount=$${cur_count:-unknown})" >&2; \
+					exit 1; \
+				fi; \
+			fi; \
+		fi; \
 	fi; \
 	$(TF) apply -input=false -auto-approve $$replace
 
