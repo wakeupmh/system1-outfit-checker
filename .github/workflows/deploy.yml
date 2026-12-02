@@ -36,7 +36,7 @@ jobs:
     env:
       ACTION: ${{ github.event_name == 'push' && 'up' || inputs.action }}
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      TF_STATE_REGION: ${{ vars.AWS_REGION }}
+      TF_STATE_REGION: ${{ vars.TF_STATE_REGION || vars.AWS_REGION }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
       TF_VAR_gcp_project: ${{ vars.GCP_PROJECT }}
       TF_VAR_gcp_region: ${{ vars.GCP_REGION || 'us-central1' }}
