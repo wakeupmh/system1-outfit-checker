@@ -38,6 +38,7 @@ jobs:
       TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
       TF_STATE_REGION: ${{ vars.TF_STATE_REGION || vars.AWS_REGION }}
       TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+      TF_VAR_instance_type: ${{ vars.INSTANCE_TYPE || 'ml.g5.xlarge' }}
       TF_VAR_gcp_project: ${{ vars.GCP_PROJECT }}
       TF_VAR_gcp_region: ${{ vars.GCP_REGION || 'us-central1' }}
       TF_VAR_frontdoor_concurrency: ${{ vars.FRONTDOOR_CONCURRENCY || '-1' }}
