@@ -64,7 +64,7 @@ variable "decider_model" {
 
 variable "instance_type" {
   type    = string
-  default = "ml.g6.xlarge"
+  default = "ml.g5.xlarge"
 }
 
 variable "decider_memory_mb" {
