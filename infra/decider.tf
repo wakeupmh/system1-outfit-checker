@@ -139,22 +139,45 @@ resource "aws_appautoscaling_target" "decider" {
   max_capacity       = 1
 }
 
-resource "aws_appautoscaling_policy" "decider_scale_in" {
+# Safety net: scales the GPU back to 0 after 60 consecutive minutes of zero invocations.
+# Uses StepScaling (fires only on OK -> ALARM transition) instead of TargetTrackingScaling,
+# whose AlarmLow stays in ALARM while cold and killed the GPU ~85s after manual `make warm`.
+resource "aws_appautoscaling_policy" "decider_idle_sleep" {
   count              = var.enable_gpu ? 1 : 0
-  name               = "${var.name}-decider-tracking"
-  policy_type        = "TargetTrackingScaling"
+  name               = "${var.name}-decider-idle-sleep"
+  policy_type        = "StepScaling"
   service_namespace  = aws_appautoscaling_target.decider[0].service_namespace
   resource_id        = aws_appautoscaling_target.decider[0].resource_id
   scalable_dimension = aws_appautoscaling_target.decider[0].scalable_dimension
 
-  target_tracking_scaling_policy_configuration {
-    target_value       = 1
-    scale_in_cooldown  = 600
-    scale_out_cooldown = 300
+  step_scaling_policy_configuration {
+    adjustment_type         = "ExactCapacity"
+    cooldown                = 300
+    metric_aggregation_type = "Maximum"
 
-    predefined_metric_specification {
-      predefined_metric_type = "SageMakerInferenceComponentInvocationsPerCopy"
+    step_adjustment {
+      metric_interval_upper_bound = 0
+      scaling_adjustment          = 0
     }
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "decider_idle" {
+  count               = var.enable_gpu ? 1 : 0
+  alarm_name          = "${var.name}-decider-idle-60m"
+  alarm_description   = "Scale outfit-decider to 0 copies after 60 minutes with no invocations."
+  namespace           = "AWS/SageMaker"
+  metric_name         = "Invocations"
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 12
+  threshold           = 0
+  comparison_operator = "LessThanOrEqualToThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_appautoscaling_policy.decider_idle_sleep[0].arn]
+
+  dimensions = {
+    InferenceComponentName = aws_sagemaker_inference_component.decider[0].name
   }
 }
 
