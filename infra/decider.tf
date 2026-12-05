@@ -71,6 +71,7 @@ resource "aws_sagemaker_endpoint_configuration" "decider" {
     variant_name           = "AllTraffic"
     instance_type          = var.instance_type
     initial_instance_count = 1
+    inference_ami_version  = "al2023-ami-sagemaker-inference-gpu-4-1"
 
     managed_instance_scaling {
       status             = "ENABLED"
